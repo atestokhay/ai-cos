@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.task_queue.domain.entities import Job, Run, Step, Task, TaskRequirement, Worker
+from core.task_queue.domain.entities import Job, Run, Step, Worker
 from core.task_queue.domain.exceptions import (
     AttemptLimitReachedError,
     EmergencyActiveError,
@@ -16,80 +16,16 @@ from core.task_queue.domain.lease import LeaseOwnership, validate_lease
 from core.task_queue.domain.states import (
     JobState,
     RunState,
-    TaskState,
     WorkerState,
     is_terminal,
     job_transition,
     run_transition,
-    task_transition,
     worker_transition,
 )
 
 _NOW = datetime(2026, 11, 4, 12, 0, 0, tzinfo=timezone.utc)
 _FUTURE = _NOW + timedelta(seconds=60)
 _PAST = _NOW - timedelta(seconds=1)
-
-
-# ---------------------------------------------------------------------------
-# Task state machine
-# ---------------------------------------------------------------------------
-
-
-class TestTaskTransitions:
-    def test_proposed_to_ready(self):
-        assert task_transition(TaskState.PROPOSED, TaskState.READY) == TaskState.READY
-
-    def test_proposed_to_cancelled(self):
-        assert task_transition(TaskState.PROPOSED, TaskState.CANCELLED) == TaskState.CANCELLED
-
-    def test_ready_to_running(self):
-        assert task_transition(TaskState.READY, TaskState.RUNNING) == TaskState.RUNNING
-
-    def test_running_to_in_review(self):
-        assert task_transition(TaskState.RUNNING, TaskState.IN_REVIEW) == TaskState.IN_REVIEW
-
-    def test_running_to_blocked(self):
-        assert task_transition(TaskState.RUNNING, TaskState.BLOCKED) == TaskState.BLOCKED
-
-    def test_running_to_failed(self):
-        assert task_transition(TaskState.RUNNING, TaskState.FAILED) == TaskState.FAILED
-
-    def test_in_review_to_accepted(self):
-        assert task_transition(TaskState.IN_REVIEW, TaskState.ACCEPTED) == TaskState.ACCEPTED
-
-    def test_in_review_to_revision(self):
-        assert task_transition(TaskState.IN_REVIEW, TaskState.REVISION) == TaskState.REVISION
-
-    def test_revision_to_ready(self):
-        assert task_transition(TaskState.REVISION, TaskState.READY) == TaskState.READY
-
-    def test_blocked_to_ready(self):
-        assert task_transition(TaskState.BLOCKED, TaskState.READY) == TaskState.READY
-
-    def test_proposed_to_running_is_invalid(self):
-        with pytest.raises(InvalidTransitionError) as exc_info:
-            task_transition(TaskState.PROPOSED, TaskState.RUNNING)
-        assert "proposed" in str(exc_info.value)
-        assert "running" in str(exc_info.value)
-
-    def test_accepted_has_no_valid_transitions(self):
-        for s in TaskState:
-            if s != TaskState.ACCEPTED:
-                with pytest.raises(InvalidTransitionError):
-                    task_transition(TaskState.ACCEPTED, s)
-
-    def test_failed_is_terminal(self):
-        assert is_terminal(TaskState.FAILED)
-
-    def test_cancelled_is_terminal(self):
-        assert is_terminal(TaskState.CANCELLED)
-
-    def test_proposed_is_not_terminal(self):
-        assert not is_terminal(TaskState.PROPOSED)
-
-    def test_running_cannot_go_to_proposed(self):
-        with pytest.raises(InvalidTransitionError):
-            task_transition(TaskState.RUNNING, TaskState.PROPOSED)
 
 
 # ---------------------------------------------------------------------------
@@ -321,12 +257,6 @@ class TestStepInvariants:
         with pytest.raises(ValueError, match="sequence"):
             Step(id="s-4", run_id="run-1", sequence=-1, kind="model_call",
                  request_hash="jkl")
-
-
-class TestTaskRequirement:
-    def test_many_to_many_row(self):
-        req = TaskRequirement(task_id="task-1", requirement_id=uuid.uuid4())
-        assert req.task_id == "task-1"
 
 
 # ---------------------------------------------------------------------------

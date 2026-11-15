@@ -1,4 +1,6 @@
 """Worker loop: recover expired leases, claim a job, run it under a heartbeat.
+When there is no job to claim, it runs its idle steps (workflow dispatch and
+task/job synchronisation) inside the same polling loop.
 
 The claim transaction is committed before any step runs, so no row lock is held
 while work is in progress. Ownership during the run rests on the lease, renewed
@@ -8,6 +10,7 @@ by a heartbeat thread, and on the fencing guards applied to every write.
 import logging
 import threading
 import uuid
+from collections.abc import Callable, Sequence
 
 from apps.worker.executor import JobExecutor
 from core.contracts.task_queue import JobClaimResult
@@ -39,6 +42,8 @@ class WorkerLoop:
         executor: JobExecutor,
         heartbeat_seconds: float,
         poll_seconds: float,
+        on_job_succeeded: Callable[[JobClaimResult], None] | None = None,
+        idle_steps: Sequence[Callable[[], int]] = (),
     ) -> None:
         self._worker_id = worker_id
         self._claim_job = claim_job
@@ -49,6 +54,8 @@ class WorkerLoop:
         self._executor = executor
         self._heartbeat_seconds = heartbeat_seconds
         self._poll_seconds = poll_seconds
+        self._on_job_succeeded = on_job_succeeded
+        self._idle_steps = tuple(idle_steps)
 
     def run_forever(self, stop: threading.Event) -> None:
         while not stop.is_set():
@@ -65,13 +72,28 @@ class WorkerLoop:
                 stop.wait(self._poll_seconds)
 
     def run_once(self) -> bool:
-        """Recover expired leases, then claim and run one job. False when idle."""
+        """Recover expired leases, then claim and run one job.
+
+        With no job to claim, run the idle steps instead. Returns False only
+        when nothing at all was done, which tells the caller to wait before
+        polling again.
+        """
         self._recover_expired.execute()
         claim = self._claim_job.execute(self._worker_id)
         if claim is None:
-            return False
+            return self._run_idle_steps()
         self._process(claim)
         return True
+
+    def _run_idle_steps(self) -> bool:
+        did_work = False
+        for step in self._idle_steps:
+            try:
+                did_work = bool(step()) or did_work
+            except Exception:
+                # One failing step must not stop the others or the loop.
+                _log.exception("worker.idle_step_failed")
+        return did_work
 
     def _process(self, claim: JobClaimResult) -> None:
         ownership = ownership_of(claim, self._worker_id)
@@ -122,6 +144,13 @@ class WorkerLoop:
         # Fenced final write: rejected if the lease or generation changed.
         self._complete_job.succeed(ownership)
         _log.info("worker.job_succeeded job_id=%s run_id=%s", claim.job_id, claim.run_id)
+        if self._on_job_succeeded is not None:
+            try:
+                self._on_job_succeeded(claim)
+            except Exception:
+                # The job is already committed as succeeded. The idle sweep
+                # carries the outcome over to the task if this hook failed.
+                _log.exception("worker.on_job_succeeded_failed job_id=%s", claim.job_id)
 
     def _heartbeat(
         self, ownership: LeaseOwnership, lost: threading.Event, done: threading.Event

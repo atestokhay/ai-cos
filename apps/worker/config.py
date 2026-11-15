@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.task_queue.domain.policy import HEARTBEAT_SECONDS, LEASE_SECONDS
@@ -22,3 +22,9 @@ class WorkerSettings(BaseSettings):
     # Fallback check interval while idle. The architecture also calls for a DB
     # notification wake-up; that is not implemented in this group.
     worker_poll_seconds: float = Field(default=5.0, gt=0)
+
+    # Second database identity, used only to enqueue jobs when dispatching ready
+    # tasks. The worker role itself cannot INSERT into job; rather than widening
+    # that role, the process holds a separate engine for the enqueuing role.
+    enqueue_db_user: str = Field(default="app", min_length=1)
+    enqueue_db_password: SecretStr = Field(min_length=1)

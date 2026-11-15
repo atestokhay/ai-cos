@@ -46,7 +46,11 @@ name = "core package layering (a new core package must be placed here)"
 type = "layers"
 containers = ["core"]
 exhaustive = true
-layers = ["health | model_router | governance | task_queue", "contracts | foundation"]
+layers = [
+    "workflow_engine",
+    "health | model_router | governance | task_queue",
+    "contracts | foundation",
+]
 
 [[tool.importlinter.contracts]]
 name = "health module layering"
@@ -140,3 +144,24 @@ name = "worker makes no policy decisions and holds no gateway code"
 type = "forbidden"
 source_modules = ["apps.worker"]
 forbidden_modules = ["core.governance", "core.model_router", "apps.gateway", "apps.api"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine module layering"
+type = "layers"
+containers = ["core.workflow_engine"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.workflow_engine.domain",
+    "core.workflow_engine.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine reaches the queue only through task_queue, never governance or the model router"
+type = "forbidden"
+source_modules = ["core.workflow_engine"]
+forbidden_modules = ["core.governance", "core.model_router", "core.health", "apps"]

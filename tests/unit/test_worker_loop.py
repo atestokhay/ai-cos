@@ -77,7 +77,7 @@ def _claim() -> JobClaimResult:
     )
 
 
-def _loop(queue: FakeQueue, executor, heartbeat_seconds: float = 60.0) -> WorkerLoop:
+def _loop(queue: FakeQueue, executor, heartbeat_seconds: float = 60.0, **kwargs) -> WorkerLoop:
     return WorkerLoop(
         worker_id=uuid.uuid4(),
         claim_job=ClaimJob(queue),
@@ -88,6 +88,7 @@ def _loop(queue: FakeQueue, executor, heartbeat_seconds: float = 60.0) -> Worker
         executor=executor,
         heartbeat_seconds=heartbeat_seconds,
         poll_seconds=0.01,
+        **kwargs,
     )
 
 
@@ -186,3 +187,67 @@ def test_run_forever_stops_when_asked():
     stop.set()
     thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+def test_idle_steps_run_only_when_there_is_no_job_to_claim():
+    calls: list[str] = []
+    steps = (lambda: calls.append("dispatch") or 0, lambda: calls.append("sync") or 0)
+    queue = FakeQueue([_claim()])
+    loop = _loop(queue, StubExecutor(), idle_steps=steps)
+
+    assert loop.run_once() is True  # a job was claimed: idle steps are skipped
+    assert calls == []
+    assert loop.run_once() is False  # idle: both steps ran and did nothing
+    assert calls == ["dispatch", "sync"]
+
+
+def test_idle_step_that_did_work_keeps_the_loop_from_waiting():
+    queue = FakeQueue([])
+    assert _loop(queue, StubExecutor(), idle_steps=(lambda: 2,)).run_once() is True
+
+
+def test_a_failing_idle_step_does_not_stop_the_others():
+    calls: list[str] = []
+
+    def broken() -> int:
+        raise RuntimeError("database unavailable")
+
+    loop = _loop(
+        FakeQueue([]), StubExecutor(), idle_steps=(broken, lambda: calls.append("sync") or 1)
+    )
+    assert loop.run_once() is True
+    assert calls == ["sync"]
+
+
+def test_success_hook_runs_after_the_job_is_committed():
+    queue = FakeQueue([_claim()])
+    seen = []
+    loop = _loop(
+        queue, StubExecutor(), on_job_succeeded=lambda claim: seen.append(list(queue.events))
+    )
+    loop.run_once()
+    assert seen == [["recover", "claim", "running", "succeeded"]]
+
+
+def test_success_hook_is_not_called_for_a_failed_or_lost_job():
+    def boom() -> StepOutcome:
+        raise ValueError("validation failure")
+
+    seen = []
+    _loop(
+        FakeQueue([_claim()]), _Executor(boom), on_job_succeeded=seen.append
+    ).run_once()
+
+    lost = FakeQueue([_claim()])
+    lost.lease_valid = False
+    _loop(lost, StubExecutor(), on_job_succeeded=seen.append).run_once()
+    assert seen == []
+
+
+def test_a_failing_success_hook_does_not_break_the_loop():
+    def hook(claim) -> None:
+        raise RuntimeError("record store unavailable")
+
+    queue = FakeQueue([_claim()])
+    assert _loop(queue, StubExecutor(), on_job_succeeded=hook).run_once() is True
+    assert queue.events[-1] == "succeeded"

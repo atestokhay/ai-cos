@@ -119,6 +119,19 @@ class SqlJobEnqueuer:
         return EnqueueResult(job_id=_as_uuid(existing), created=False)
 
 
+class SqlJobReader:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def state_by_idempotency_key(self, idempotency_key: str) -> JobState | None:
+        with self._engine.connect() as conn:
+            state = conn.execute(
+                text("SELECT state FROM job WHERE idempotency_key = :key"),
+                {"key": idempotency_key},
+            ).scalar_one_or_none()
+        return None if state is None else JobState(state)
+
+
 class SqlJobClaimer:
     """Claims one job in a single short transaction.
 

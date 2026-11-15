@@ -125,6 +125,9 @@ services:
       DB_NAME: aicos
       DB_USER: worker
       DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
+      # Second identity, used only to enqueue the jobs of dispatched tasks.
+      ENQUEUE_DB_USER: app
+      ENQUEUE_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
     depends_on:
       db:
         condition: service_healthy

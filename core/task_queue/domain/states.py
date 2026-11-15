@@ -1,4 +1,6 @@
-"""State machines for Task, Job, Run and Worker domain entities.
+"""State machines for Job, Run and Worker domain entities.
+
+The Task state machine lives in core.workflow_engine.
 
 All transition logic is pure (no I/O). Call `transition()` to validate and
 return the next state; it raises InvalidTransitionError on illegal moves.
@@ -7,18 +9,6 @@ return the next state; it raises InvalidTransitionError on illegal moves.
 from enum import Enum
 
 from core.task_queue.domain.exceptions import InvalidTransitionError
-
-
-class TaskState(str, Enum):
-    PROPOSED = "proposed"
-    READY = "ready"
-    RUNNING = "running"
-    IN_REVIEW = "in_review"
-    ACCEPTED = "accepted"
-    BLOCKED = "blocked"
-    REVISION = "revision"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
 
 
 class JobState(str, Enum):
@@ -51,21 +41,6 @@ class WorkerState(str, Enum):
 
 # Maps each state to the set of states it may transition into.
 # Terminal states map to empty sets.
-
-_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
-    TaskState.PROPOSED:   frozenset({TaskState.READY, TaskState.CANCELLED}),
-    TaskState.READY:      frozenset({TaskState.RUNNING, TaskState.CANCELLED}),
-    TaskState.RUNNING:    frozenset({TaskState.IN_REVIEW, TaskState.BLOCKED,
-                                     TaskState.FAILED, TaskState.CANCELLED}),
-    TaskState.IN_REVIEW:  frozenset({TaskState.ACCEPTED, TaskState.REVISION,
-                                     TaskState.FAILED}),
-    TaskState.ACCEPTED:   frozenset(),
-    TaskState.BLOCKED:    frozenset({TaskState.READY, TaskState.CANCELLED}),
-    # revision returns to ready; at-most-two-rounds is enforced by application layer
-    TaskState.REVISION:   frozenset({TaskState.READY, TaskState.CANCELLED}),
-    TaskState.FAILED:     frozenset(),
-    TaskState.CANCELLED:  frozenset(),
-}
 
 _JOB_TRANSITIONS: dict[JobState, frozenset[JobState]] = {
     JobState.QUEUED:     frozenset({JobState.LEASED, JobState.CANCELLED}),
@@ -107,7 +82,6 @@ _WORKER_TRANSITIONS: dict[WorkerState, frozenset[WorkerState]] = {
 }
 
 _MAPS = {
-    "Task":   _TASK_TRANSITIONS,
     "Job":    _JOB_TRANSITIONS,
     "Run":    _RUN_TRANSITIONS,
     "Worker": _WORKER_TRANSITIONS,
@@ -119,10 +93,6 @@ def _transition(entity: str, transitions: dict, current, requested):
     if requested not in allowed:
         raise InvalidTransitionError(entity, current.value, requested.value)
     return requested
-
-
-def task_transition(current: TaskState, requested: TaskState) -> TaskState:
-    return _transition("Task", _TASK_TRANSITIONS, current, requested)
 
 
 def job_transition(current: JobState, requested: JobState) -> JobState:
@@ -137,10 +107,9 @@ def worker_transition(current: WorkerState, requested: WorkerState) -> WorkerSta
     return _transition("Worker", _WORKER_TRANSITIONS, current, requested)
 
 
-def is_terminal(state: TaskState | JobState | RunState | WorkerState) -> bool:
+def is_terminal(state: JobState | RunState | WorkerState) -> bool:
     """Return True if the state has no outgoing transitions."""
     entity_name = {
-        TaskState: "Task",
         JobState: "Job",
         RunState: "Run",
         WorkerState: "Worker",

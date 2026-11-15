@@ -31,6 +31,12 @@ class JobEnqueuePort(Protocol):
     def enqueue(self, request: EnqueueRequest, max_attempts: int) -> EnqueueResult: ...
 
 
+class JobStatusPort(Protocol):
+    """Read a job's state by its idempotency key. None if no such job exists."""
+
+    def state_by_idempotency_key(self, idempotency_key: str) -> JobState | None: ...
+
+
 class JobClaimPort(Protocol):
     """Atomically claim one claimable job and create its Run row.
 

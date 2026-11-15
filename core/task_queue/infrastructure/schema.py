@@ -39,6 +39,7 @@ task = Table(
     Column("acceptance_criteria", Text, nullable=False),
     Column("deadline", TIMESTAMPTZ),
     Column("budget_envelope", Numeric(18, 8)),
+    Column("revision_round", Integer, nullable=False),
     Column("parent_task_id", UUID(as_uuid=True), ForeignKey("task.id", ondelete="RESTRICT")),
     Column("created_at", TIMESTAMPTZ, nullable=False),
     CheckConstraint(

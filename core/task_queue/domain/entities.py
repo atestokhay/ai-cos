@@ -3,32 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from core.task_queue.domain.states import JobState, RunState, TaskState, WorkerState
-
-
-@dataclass(frozen=True)
-class Task:
-    id: uuid.UUID
-    department: str
-    state: TaskState
-    acceptance_criteria: str
-    project_id: uuid.UUID | None = None
-    # FK to task.id — nullable; supports subtask nesting up to depth 3.
-    parent_task_id: uuid.UUID | None = None
-    deadline: datetime | None = None
-    budget_envelope: Decimal | None = None
-
-
-@dataclass(frozen=True)
-class TaskRequirement:
-    """One row in the task_requirement many-to-many join table.
-
-    requirement_id references a future requirement table; the FK constraint
-    is deferred until that schema exists (see migration 0014).
-    """
-
-    task_id: uuid.UUID
-    requirement_id: uuid.UUID
+from core.task_queue.domain.states import JobState, RunState, WorkerState
 
 
 @dataclass(frozen=True)
