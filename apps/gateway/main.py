@@ -5,6 +5,7 @@ from sqlalchemy import Engine
 from apps.gateway.adapters.deepseek import DeepSeekAdapter
 from apps.gateway.execution.pipeline import ExecutionPipeline, ExecutionPipelineConfig
 from apps.gateway.routes.model import router as model_router
+from core.governance.application.ports import GovernancePort
 from core.model_router.application.ports import ModelRegistryPort, UsageStorePort
 from core.model_router.application.route_request import RouteRequest
 from core.model_router.application.track_usage import TrackUsage
@@ -21,6 +22,7 @@ def create_app(
     deepseek_base_url: str,
     deepseek_timeout: float,
     registry: ModelRegistryPort,
+    governance: GovernancePort,
     pipeline_config: ExecutionPipelineConfig | None = None,
     usage_store: UsageStorePort | None = None,
     docs_enabled: bool = False,
@@ -41,6 +43,7 @@ def create_app(
 
     pipeline = ExecutionPipeline(
         adapters={"deepseek": adapter},
+        governance=governance,
         config=pipeline_config,
         track_usage=track_usage,
     )
@@ -53,13 +56,47 @@ def create_app(
     return app
 
 
-def create_app_from_env(engine: Engine) -> "FastAPI":
-    """Build the gateway app wired to a live database engine.
+def build_governance(app_engine: Engine, governance_engine: Engine) -> GovernancePort:
+    """Wire the real governance stack.
 
-    Called by the gateway process entry-point; not used in unit tests.
+    governance_engine connects as the `governance` role (policy, verdict,
+    emergency state, budget, audit log). app_engine connects as `app` and is
+    used only to sum cost_ledger, which the governance role cannot read.
+    """
+    from core.governance.application.check_budget import CheckBudget
+    from core.governance.application.governance_service import GovernanceService
+    from core.governance.application.issue_verdict import IssueVerdict
+    from core.governance.infrastructure.sql_governance import (
+        LoggingBudgetNotifier,
+        SqlAuditLog,
+        SqlBudgetStore,
+        SqlEmergencyStateStore,
+        SqlPolicyStore,
+        SqlSpendReader,
+        SqlVerdictStore,
+    )
+
+    return GovernanceService(
+        issue_verdict=IssueVerdict(
+            SqlPolicyStore(governance_engine), SqlVerdictStore(governance_engine)
+        ),
+        emergency=SqlEmergencyStateStore(governance_engine),
+        check_budget=CheckBudget(
+            budgets=SqlBudgetStore(governance_engine),
+            spend=SqlSpendReader(app_engine),
+            audit=SqlAuditLog(governance_engine),
+            alerts=LoggingBudgetNotifier(),
+        ),
+    )
+
+
+def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastAPI":
+    """Build the gateway app wired to live database engines.
+
+    Governance is always wired; there is no ungoverned gateway. Called by the
+    gateway process entry-point; not used in unit tests.
     """
     from apps.gateway.config import GatewaySettings
-    from core.foundation.config import DatabaseSettings
     from core.model_router.infrastructure.sql_registry import SqlModelRegistry
     from core.model_router.infrastructure.sql_usage import SqlUsageStore
 
@@ -70,8 +107,9 @@ def create_app_from_env(engine: Engine) -> "FastAPI":
         deepseek_api_key=gw.deepseek_api_key.get_secret_value(),
         deepseek_base_url=gw.deepseek_base_url,
         deepseek_timeout=gw.deepseek_timeout_seconds,
-        registry=SqlModelRegistry(engine),
-        usage_store=SqlUsageStore(engine),
+        registry=SqlModelRegistry(app_engine),
+        governance=build_governance(app_engine, governance_engine),
+        usage_store=SqlUsageStore(app_engine),
         pipeline_config=ExecutionPipelineConfig(
             circuit_breaker_failure_threshold=gw.circuit_breaker_failure_threshold,
             circuit_breaker_cooldown_seconds=gw.circuit_breaker_cooldown_seconds,

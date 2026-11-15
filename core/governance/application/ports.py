@@ -2,16 +2,20 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Protocol
 
 from core.contracts.governance import (
     ActionContext,
+    BudgetCheckRequest,
     BudgetScope,
+    BudgetVerdict,
     GovernanceVerdict,
     EmergencyStateDTO,
 )
 from core.governance.domain.entities import (
     ApprovalRequest,
+    AuditEntry,
     Budget,
     EmergencyState,
     PolicyVersion,
@@ -45,6 +49,29 @@ class BudgetPort(Protocol):
     def get(self, scope: BudgetScope, scope_id: str) -> Budget | None: ...
 
 
+class SpendPort(Protocol):
+    def spent(
+        self, scope: BudgetScope, scope_id: str, now: datetime
+    ) -> Decimal | None:
+        """Cost already recorded for the scope; day and month use the period
+        containing now. None means spend cannot be attributed to this scope."""
+        ...
+
+
+class AuditLogPort(Protocol):
+    def append(self, event: str, actor: str, subject: str) -> AuditEntry: ...
+    def append_once(self, event: str, actor: str, subject: str) -> bool:
+        """Append unless a row with this event and subject exists. True if appended."""
+        ...
+
+
+class BudgetAlertPort(Protocol):
+    def notify_founder(
+        self, scope: BudgetScope, scope_id: str, threshold: int, subject: str
+    ) -> None: ...
+
+
 class GovernancePort(Protocol):
     def admit(self, ctx: ActionContext) -> GovernanceVerdict: ...
     def emergency_state(self) -> EmergencyStateDTO | None: ...
+    def check_budget(self, request: BudgetCheckRequest) -> BudgetVerdict: ...

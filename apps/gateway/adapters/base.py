@@ -44,6 +44,11 @@ class GovernanceDeniedError(Exception):
     """Request rejected by the governance engine. Never retried (business-rules §6.3)."""
 
 
+class BudgetExceededError(GovernanceDeniedError):
+    """Reserving the call's worst-case cost would exceed a budget cap. Raised
+    before any provider call and never retried (business-rules §10)."""
+
+
 class BaseProviderAdapter(ABC):
     """Gateway-private abstract base; concrete adapters subclass this."""
 

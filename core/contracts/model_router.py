@@ -1,5 +1,6 @@
 """Cross-boundary DTOs for model router requests and responses."""
 
+import uuid
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -23,6 +24,9 @@ class ModelCallRequest(BaseModel):
     stream: bool = False
     max_tokens: int | None = None
     temperature: float | None = None
+    # Run this call belongs to; attributes its cost to the run budget scope.
+    # TODO(agent-engine): the worker passes this once it makes model calls.
+    run_id: uuid.UUID | None = None
 
 
 class UsageSummary(BaseModel):

@@ -11,6 +11,7 @@ from apps.gateway.main import create_app
 from core.contracts.model_router import ModelCallRequest, ModelCallResponse, UsageSummary
 from core.model_router.application.route_request import RouteRequest
 from core.model_router.domain.models import ModelCapability, ModelSpec, ProviderTier
+from tests.fakes import AllowAllGovernance
 
 _SECRET = "test-secret-value"  # secret-scan: allow
 _REQUEST_BODY = {"model_id": "m1", "messages": [{"role": "user", "content": "hi"}]}
@@ -54,7 +55,9 @@ def _build_client() -> tuple[TestClient, MagicMock]:
     adapter.execute.return_value = _mock_response()
 
     cfg = ExecutionPipelineConfig(max_attempts=1, backoff_base_seconds=0.0)
-    pipeline = ExecutionPipeline(adapters={"deepseek": adapter}, config=cfg)
+    pipeline = ExecutionPipeline(
+        adapters={"deepseek": adapter}, governance=AllowAllGovernance(), config=cfg
+    )
 
     app = create_app(
         internal_secret=_SECRET,
@@ -62,6 +65,7 @@ def _build_client() -> tuple[TestClient, MagicMock]:
         deepseek_base_url="http://mock",
         deepseek_timeout=5.0,
         registry=registry,
+        governance=AllowAllGovernance(),
         pipeline_config=cfg,
     )
     # Override the pipeline with our mock-wired one.

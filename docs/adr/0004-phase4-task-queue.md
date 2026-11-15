@@ -1,6 +1,6 @@
 # ADR-0004 — Phase 4, Group 1: Task Queue and Worker Skeleton
 
-- **Status:** Implemented. Unit tests and import contracts pass; integration tests and the migration cycle must be run against PostgreSQL before this is treated as verified.
+- **Status:** Implemented and verified (Phase 4, Group 1 complete).
 - **Decided by:** Founder
 - **Date:** 2026-11-15
 - **Scope:** Job queue, lease protocol, `apps/worker` skeleton. No agent, model or tool execution. Items marked deferred are addressed by later groups.

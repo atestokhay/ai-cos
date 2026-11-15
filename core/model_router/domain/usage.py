@@ -1,5 +1,6 @@
 """Usage and cost calculation types. No framework dependencies."""
 
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -26,3 +27,4 @@ class UsageRecord:
     cost_usd: Decimal | None
     error_code: str | None
     peak: bool = False
+    run_id: uuid.UUID | None = None

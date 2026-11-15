@@ -70,7 +70,7 @@ flowchart TD
     F -- DENY --> G([GovernanceDeniedError\nnever retried])
     F -- ALLOW --> H{Approval gate\nL3 only}
     H -- "missing / expired\nhash mismatch\nalready consumed" --> I([GovernanceDeniedError])
-    H -- "approved\n+ consume()" --> J[Budget check\nPhase 4 — deferred]
+    H -- "approved\n+ consume()" --> J[Budget check\nworst-case reserved\n50% / 80% events · 100% blocks]
     J --> K[Provider call\nDeepSeek adapter]
     K -- transient error --> L{retry ≤ 3\nexp. backoff + jitter}
     L -- retry --> K
@@ -146,7 +146,7 @@ stateDiagram-v2
 
 **Deferred in Phase 3 (schema supports, implementation is a stub or placeholder):**
 - WebAuthn passkey verification: `passkey_assertion_reference` column exists; actual WebAuthn challenge/response not implemented.
-- Git-backed policy storage: `SqlPolicyStore.load_policy()` returns a deny-all stub; `PolicyVersion` table exists.
+- Git-backed policy storage: `SqlPolicyStore.load_policy()` returns a built-in baseline (`model_call` at L0, everything else L4/deny); `PolicyVersion` table exists.
 - `AuthorizedAsset`: deferred to the Cybersecurity phase.
 - `verdict.step_id` FK: column is nullable UUID; FK constraint deferred until the `Step` table exists.
 - Daily AuditLog chain verification and object-storage export: schema supports it; not scheduled.
@@ -179,11 +179,12 @@ stateDiagram-v2
 ### Known limitations
 
 - There is no authentication on `apps/api` health endpoints. No rate limit is applied.
-- `SqlPolicyStore.load_policy()` returns a deny-all stub in Phase 3; policy rules are not yet loaded from Git.
+- `SqlPolicyStore.load_policy()` returns a built-in baseline that allows only `model_call`; policy rules are not yet loaded from Git.
+- Budget caps on the `task`, `project` and `department` scopes are not enforced: cost cannot be attributed to them yet. Budget reservation is not persisted, so concurrent calls can overshoot a cap slightly (ADR-0005).
 - WebAuthn passkey verification is not implemented; `passkey_assertion_reference` is stored but never verified.
 - No production deployment is defined. The `runtime` image is built and tested but not published.
 - There is no CI yet; test results come from local runs.
-- `run_id` and `step_id` in `cost_ledger` are nullable placeholders; populated once the Worker and Step table exist.
+- `cost_ledger.run_id` is written when a model call names a run; no caller does yet (the worker makes no model calls). `step_id` is still a nullable placeholder.
 
 ## Tests
 
