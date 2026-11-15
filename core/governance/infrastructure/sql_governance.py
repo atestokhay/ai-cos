@@ -205,7 +205,7 @@ class SqlPolicyStore:
 
 
 class SqlEmergencyStateStore:
-    """Read-only emergency state store. Governance role has SELECT on emergency_state."""
+    """Emergency state store. Governance role has SELECT on emergency_state."""
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -229,6 +229,76 @@ class SqlEmergencyStateStore:
             reason=row.reason,
             cleared_by=row.cleared_by,
         )
+
+    def activate(
+        self,
+        level: EmergencyLevel,
+        scope: str,
+        who: str,
+        reason: str,
+    ) -> EmergencyState:
+        """Record a new active emergency.
+
+        MUST acquire FOR UPDATE on emergency_lock BEFORE inserting into
+        emergency_state, then UPDATE emergency_lock.is_active = true in the
+        same transaction. This serialises against worker claim transactions
+        that hold FOR SHARE on emergency_lock via fn_worker_check_emergency().
+        """
+        entry_id = new_uuid7()
+        with self._engine.begin() as conn:
+            # Lock the sentinel row to serialise against worker claim.
+            conn.execute(
+                text("SELECT id FROM emergency_lock WHERE id = 1 FOR UPDATE")
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO emergency_state (id, level, scope, who, reason, created_at)
+                    VALUES (:id, :level, :scope, :who, :reason, :created_at)
+                    """
+                ),
+                {
+                    "id": str(entry_id),
+                    "level": level.value,
+                    "scope": scope,
+                    "who": who,
+                    "reason": reason,
+                    "created_at": datetime.now(timezone.utc),
+                },
+            )
+            conn.execute(
+                text("UPDATE emergency_lock SET is_active = true WHERE id = 1")
+            )
+        return EmergencyState(
+            id=entry_id,
+            level=level,
+            scope=scope,
+            who=who,
+            reason=reason,
+            cleared_by=None,
+        )
+
+    def deactivate(self, cleared_by: str) -> None:
+        """Clear the active emergency.
+
+        MUST acquire FOR UPDATE on emergency_lock BEFORE updating emergency_state,
+        then UPDATE emergency_lock.is_active = false in the same transaction.
+        """
+        with self._engine.begin() as conn:
+            # Lock the sentinel row to serialise against worker claim.
+            conn.execute(
+                text("SELECT id FROM emergency_lock WHERE id = 1 FOR UPDATE")
+            )
+            conn.execute(
+                text(
+                    "UPDATE emergency_state SET cleared_by = :cleared_by "
+                    "WHERE cleared_by IS NULL"
+                ),
+                {"cleared_by": cleared_by},
+            )
+            conn.execute(
+                text("UPDATE emergency_lock SET is_active = false WHERE id = 1")
+            )
 
 
 class SqlBudgetStore:
