@@ -10,6 +10,7 @@ from core.contracts.governance import (
     BudgetCheckRequest,
     BudgetScope,
     BudgetVerdict,
+    PermissionLevel,
     GovernanceVerdict,
     EmergencyStateDTO,
 )
@@ -75,3 +76,6 @@ class GovernancePort(Protocol):
     def admit(self, ctx: ActionContext) -> GovernanceVerdict: ...
     def emergency_state(self) -> EmergencyStateDTO | None: ...
     def check_budget(self, request: BudgetCheckRequest) -> BudgetVerdict: ...
+    def granted_tools(self) -> dict[str, PermissionLevel]:
+        """Tools the active policy grants, with the level each is granted at."""
+        ...

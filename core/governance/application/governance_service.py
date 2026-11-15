@@ -4,6 +4,7 @@ from core.contracts.governance import (
     ActionContext,
     BudgetCheckRequest,
     BudgetVerdict,
+    PermissionLevel,
     EmergencyStateDTO,
     GovernanceVerdict,
 )
@@ -34,3 +35,6 @@ class GovernanceService:
 
     def check_budget(self, request: BudgetCheckRequest) -> BudgetVerdict:
         return self._check_budget.execute(request)
+
+    def granted_tools(self) -> dict[str, PermissionLevel]:
+        return self._issue_verdict.granted_tools()

@@ -172,7 +172,8 @@ class SqlJobClaimer:
                     FROM candidate
                     WHERE job.id = candidate.id
                     RETURNING job.id, job.task_id, job.type, job.attempt_count,
-                              job.max_attempts, job.fencing_generation, job.lease_expiry
+                              job.max_attempts, job.fencing_generation, job.lease_expiry,
+                              job.pinned_agent_version
                     """
                 ),
                 {"worker_id": str(worker_id), "lease_seconds": self._lease_seconds},
@@ -203,6 +204,9 @@ class SqlJobClaimer:
             max_attempts=row.max_attempts,
             fencing_generation=row.fencing_generation,
             lease_expiry=row.lease_expiry,
+            pinned_agent_version=(
+                None if row.pinned_agent_version is None else _as_uuid(row.pinned_agent_version)
+            ),
         )
 
 

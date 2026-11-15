@@ -39,14 +39,28 @@ class World:
         self.evidence: list = []
         self.jobs: dict[str, JobState] = {}
         self.enqueue_calls: list[str] = []
+        self.pins: dict[str, uuid.UUID | None] = {}
+        self.active_versions = {self.OWNER: self.ACTIVE_VERSION}
 
-    def new_task(self, state: TaskState = S.PROPOSED, revision_round: int = 0) -> uuid.UUID:
+    OWNER = uuid.UUID("00000000-0000-7000-8000-00000000a9e1")
+    ACTIVE_VERSION = uuid.UUID("00000000-0000-7000-8000-0000000000a1")
+
+    def new_task(
+        self,
+        state: TaskState = S.PROPOSED,
+        revision_round: int = 0,
+        owner: uuid.UUID | None = OWNER,
+    ) -> uuid.UUID:
         task_id = uuid.uuid4()
         self.tasks[task_id] = Task(
             id=task_id, department="eng", state=state, acceptance_criteria="",
-            revision_round=revision_round,
+            revision_round=revision_round, owner_agent_id=owner,
         )
         return task_id
+
+    # AgentVersionResolverPort
+    def active_version_for(self, agent_id):
+        return self.active_versions.get(agent_id)
 
     def state(self, task_id: uuid.UUID) -> TaskState:
         return self.tasks[task_id].state
@@ -66,6 +80,7 @@ class World:
             id=task.id, department=task.department, state=new,
             acceptance_criteria=task.acceptance_criteria,
             revision_round=task.revision_round if revision_round is None else revision_round,
+            owner_agent_id=task.owner_agent_id,
         )
         return True
 
@@ -117,6 +132,7 @@ class World:
     # JobEnqueuePort
     def enqueue(self, request, max_attempts):
         self.enqueue_calls.append(request.idempotency_key)
+        self.pins.setdefault(request.idempotency_key, request.pinned_agent_version)
         created = request.idempotency_key not in self.jobs
         self.jobs.setdefault(request.idempotency_key, JobState.QUEUED)
         return EnqueueResult(job_id=uuid.uuid4(), created=created)
@@ -195,13 +211,43 @@ class TestDependencies:
 
 class TestDispatch:
     def _dispatch(self, world):
-        return DispatchReadyTasks(world, EnqueueJob(world))
+        return DispatchReadyTasks(world, EnqueueJob(world), world)
 
     def test_ready_task_gets_a_job_and_runs(self, world):
         task_id = world.new_task(S.READY)
         assert self._dispatch(world).execute() == 1
         assert world.state(task_id) is S.RUNNING
         assert world.jobs == {job_idempotency_key(task_id, 0): JobState.QUEUED}
+
+    def test_job_is_pinned_to_the_owners_active_version(self, world):
+        task_id = world.new_task(S.READY)
+        self._dispatch(world).execute()
+        assert world.pins[job_idempotency_key(task_id, 0)] == World.ACTIVE_VERSION
+
+    def test_pin_is_fixed_at_first_dispatch(self, world):
+        task_id = world.new_task(S.READY)
+        key = job_idempotency_key(task_id, 0)
+        world.jobs[key] = JobState.QUEUED  # enqueued earlier, with the old version
+        world.pins[key] = World.ACTIVE_VERSION
+        world.active_versions[World.OWNER] = uuid.uuid4()  # a newer version is active now
+        self._dispatch(world).execute()
+        assert world.pins[key] == World.ACTIVE_VERSION
+
+    def test_task_without_an_owner_is_not_dispatched(self, world, caplog):
+        task_id = world.new_task(S.READY, owner=None)
+        with caplog.at_level("WARNING"):
+            assert self._dispatch(world).execute() == 0
+        assert world.state(task_id) is S.READY
+        assert world.jobs == {}
+        assert "reason=no_owner" in caplog.text
+
+    def test_task_whose_owner_has_no_active_version_is_not_dispatched(self, world, caplog):
+        task_id = world.new_task(S.READY, owner=uuid.uuid4())
+        with caplog.at_level("WARNING"):
+            assert self._dispatch(world).execute() == 0
+        assert world.state(task_id) is S.READY
+        assert world.jobs == {}
+        assert "reason=no_active_agent_version" in caplog.text
 
     def test_other_states_are_not_dispatched(self, world):
         for state in (S.PROPOSED, S.RUNNING, S.IN_REVIEW, S.BLOCKED, S.ACCEPTED):

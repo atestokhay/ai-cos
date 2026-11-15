@@ -4,7 +4,7 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from apps.worker.executor import PlannedStep, StubExecutor
+from apps.worker.executor import StubExecutor
 from apps.worker.loop import WorkerLoop
 from core.contracts.task_queue import JobClaimResult
 from core.task_queue.application.claim_job import ClaimJob
@@ -96,11 +96,9 @@ class _Executor:
     def __init__(self, *runs) -> None:
         self._runs = runs
 
-    def plan(self, claim):
-        return [
-            PlannedStep(sequence=i, kind="tool_call", request_hash=f"h{i}", run=run)
-            for i, run in enumerate(self._runs)
-        ]
+    def run(self, claim, run_step):
+        for i, run in enumerate(self._runs):
+            run_step(i, "tool_call", f"h{i}", run)
 
 
 def test_idle_worker_recovers_then_finds_nothing():
@@ -119,10 +117,14 @@ def test_claimed_job_runs_its_steps_and_succeeds():
 
 def test_stub_executor_is_deterministic_per_job():
     claim = _claim()
-    first = StubExecutor(steps=2).plan(claim)
-    second = StubExecutor(steps=2).plan(claim)
-    assert [s.request_hash for s in first] == [s.request_hash for s in second]
-    assert first[0].request_hash != first[1].request_hash
+
+    def hashes() -> list[str]:
+        seen: list[str] = []
+        StubExecutor(steps=2).run(claim, lambda seq, kind, request_hash, run: seen.append(request_hash))
+        return seen
+
+    assert hashes() == hashes()
+    assert len(set(hashes())) == 2
 
 
 def test_transient_error_fails_the_run_as_retryable():

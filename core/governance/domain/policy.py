@@ -19,6 +19,14 @@ class Policy:
     rules: dict[str, PermissionLevel] = field(default_factory=dict)
     policy_version_id: uuid.UUID = field(default_factory=new_uuid7)
 
+    def granted_tools(self) -> dict[str, PermissionLevel]:
+        """Tools the policy allows at all. L4 entries are forbidden, not granted."""
+        return {
+            tool: level
+            for tool, level in self.rules.items()
+            if level != PermissionLevel.L4
+        }
+
 
 def _action_hash(ctx: ActionContext) -> str:
     canonical = json.dumps(

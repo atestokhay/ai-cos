@@ -34,6 +34,8 @@ class JobClaimResult(BaseModel):
     max_attempts: int
     fencing_generation: int
     lease_expiry: datetime
+    # AgentVersion pinned when the job was created; None for jobs without an agent.
+    pinned_agent_version: uuid.UUID | None = None
 
 
 class StepResult(BaseModel):

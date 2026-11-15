@@ -15,18 +15,17 @@ from apps.gateway.adapters.base import (
     BaseProviderAdapter,
     BudgetExceededError,
     CircuitBreakerOpenError,
-    GovernanceDeniedError,
     ProviderAuthError,
     ProviderClientError,
     ProviderError,
     ProviderTransientError,
     ProviderValidationError,
 )
+from apps.gateway.execution.admission import admit_action
 from core.contracts.governance import (
     ActionContext,
     BudgetCheckRequest,
     BudgetScope,
-    Decision,
     PermissionLevel,
 )
 from core.contracts.model_router import ModelCallRequest, ModelCallResponse
@@ -199,36 +198,16 @@ class ExecutionPipeline:
         GovernanceDeniedError (BudgetExceededError for the budget step) if the
         request is not permitted. This runs outside the retry loop; governance
         denials are never retried."""
-        # 1. Emergency-state check.
-        emergency = self._governance.emergency_state()
-        if emergency is not None:
-            # Company-wide stop halts everything; department/agent scopes are
-            # checked against future context — for now any active state blocks.
-            raise GovernanceDeniedError(
-                f"emergency stop active: level={emergency.level} scope={emergency.scope}"
-            )
-
-        # 2. Policy admission.
-        ctx = ActionContext(
-            tool="model_call",
-            arguments={"model_id": request.model_id},
-            actor_id="gateway",
-            permission_level=PermissionLevel.L0,
+        # 1–3. Emergency state, policy, approval.
+        admit_action(
+            self._governance,
+            ActionContext(
+                tool="model_call",
+                arguments={"model_id": request.model_id or spec.model_id},
+                actor_id="gateway",
+                permission_level=PermissionLevel.L0,
+            ),
         )
-        verdict = self._governance.admit(ctx)
-        if verdict.decision == Decision.DENY:
-            raise GovernanceDeniedError(
-                f"governance denied model_call for model '{request.model_id}': "
-                f"{verdict.reason}"
-            )
-
-        # 3. Approval. A model call carries no approval reference, so a verdict
-        # that requires one cannot be satisfied: silence is not approval.
-        if verdict.approval_required:
-            raise GovernanceDeniedError(
-                f"model_call for model '{request.model_id}' requires founder "
-                "approval and none can be presented"
-            )
 
         # 4. Budget: reserve the worst-case cost against every scope the call
         # belongs to.

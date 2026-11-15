@@ -23,6 +23,7 @@ from apps.worker.loop import WorkerLoop
 from apps.worker.stubs import STUB_AUTHOR_ID, StubReporter, StubReviewer
 from core.contracts.records import EvidenceKind, RecordKind, ReviewDecision
 from core.contracts.task_queue import EnqueueRequest, JobClaimResult
+from core.agent_engine.infrastructure.sql_agents import SqlAgentStore
 from core.task_queue.application.claim_job import ClaimJob
 from core.task_queue.application.complete_job import CompleteJob
 from core.task_queue.application.enqueue_job import EnqueueJob
@@ -127,19 +128,42 @@ class Workflow:
         self.enqueue = EnqueueJob(SqlJobEnqueuer(app_engine))
         self.add_dependency = AddDependency(SqlDependencyStore(app_engine))
         self.mark_ready = MarkReady(self.tasks)
-        self.dispatch = DispatchReadyTasks(self.tasks, self.enqueue)
+        self.dispatch = DispatchReadyTasks(
+            self.tasks, self.enqueue, SqlAgentStore(worker_engine)
+        )
+        self.owner_agent_id = self._new_agent()
         self.sync = SyncTasksWithJobs(self.tasks, SqlJobReader(worker_engine), self.records)
         self.submit = SubmitRecord(self.tasks, self.records, self.evidence)
         self.record_evidence = RecordEvidence(self.tasks, self.evidence)
         self.reporter = StubReporter(self.submit)
         self.reviewer = StubReviewer(self.submit, REVIEWER)
 
+    def _new_agent(self) -> uuid.UUID:
+        """An agent with an active version: dispatch needs one to pin on the job."""
+        agent_id = uuid.uuid4()
+        with self.app_engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO agent (id, role, department) VALUES (:id, 'engineer', 'engineering')"),
+                {"id": str(agent_id)},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO agent_version (id, agent_id, instructions, tier, status) "
+                    "VALUES (:id, :agent_id, 'test', 'fast', 'active')"
+                ),
+                {"id": str(uuid.uuid4()), "agent_id": str(agent_id)},
+            )
+        return agent_id
+
     def new_task(self) -> uuid.UUID:
         task_id = uuid.uuid4()
         with self.app_engine.begin() as conn:
             conn.execute(
-                text("INSERT INTO task (id, department) VALUES (:id, 'engineering')"),
-                {"id": str(task_id)},
+                text(
+                    "INSERT INTO task (id, department, owner_agent_id) "
+                    "VALUES (:id, 'engineering', :owner)"
+                ),
+                {"id": str(task_id), "owner": str(self.owner_agent_id)},
             )
         return task_id
 

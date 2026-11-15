@@ -3,8 +3,11 @@
 from sqlalchemy import Engine
 
 from apps.gateway.adapters.deepseek import DeepSeekAdapter
+from apps.gateway.errors import install_error_handlers
 from apps.gateway.execution.pipeline import ExecutionPipeline, ExecutionPipelineConfig
+from apps.gateway.execution.tools import ToolDispatcher
 from apps.gateway.routes.model import router as model_router
+from apps.gateway.routes.tool import router as tool_router
 from core.governance.application.ports import GovernancePort
 from core.model_router.application.ports import ModelRegistryPort, UsageStorePort
 from core.model_router.application.route_request import RouteRequest
@@ -23,6 +26,7 @@ def create_app(
     deepseek_timeout: float,
     registry: ModelRegistryPort,
     governance: GovernancePort,
+    tool_dispatcher: ToolDispatcher | None = None,
     pipeline_config: ExecutionPipelineConfig | None = None,
     usage_store: UsageStorePort | None = None,
     docs_enabled: bool = False,
@@ -52,7 +56,13 @@ def create_app(
     app.state.route_request = RouteRequest(registry)
     app.state.pipeline = pipeline
 
+    install_error_handlers(app)
     app.include_router(model_router)
+    if tool_dispatcher is not None:
+        # The dispatcher carries its own GovernancePort; tool routes do not
+        # exist without it.
+        app.state.tool_dispatcher = tool_dispatcher
+        app.include_router(tool_router)
     return app
 
 
@@ -90,6 +100,26 @@ def build_governance(app_engine: Engine, governance_engine: Engine) -> Governanc
     )
 
 
+def build_tool_dispatcher(app_engine: Engine, governance: GovernancePort) -> ToolDispatcher:
+    """Wire the tool registry. Tools read with the `app` role; admission uses
+    the same GovernancePort as model calls."""
+    from core.agent_engine.infrastructure.sql_agents import SqlAgentStore
+    from core.tool_registry.application.handlers import ReadTaskHistory
+    from core.tool_registry.domain.builtin import BUILTIN_TOOLS, READ_TASK_HISTORY
+    from core.tool_registry.infrastructure.sql_task_history import (
+        SqlLiveRunResolver,
+        SqlTaskHistoryReader,
+    )
+
+    return ToolDispatcher(
+        governance=governance,
+        registry=BUILTIN_TOOLS,
+        handlers={READ_TASK_HISTORY: ReadTaskHistory(SqlTaskHistoryReader(app_engine))},
+        agent_versions=SqlAgentStore(app_engine),
+        live_runs=SqlLiveRunResolver(app_engine),
+    )
+
+
 def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastAPI":
     """Build the gateway app wired to live database engines.
 
@@ -101,6 +131,7 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
     from core.model_router.infrastructure.sql_usage import SqlUsageStore
 
     gw = GatewaySettings()
+    governance = build_governance(app_engine, governance_engine)
 
     return create_app(
         internal_secret=gw.internal_secret.get_secret_value(),
@@ -108,7 +139,8 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
         deepseek_base_url=gw.deepseek_base_url,
         deepseek_timeout=gw.deepseek_timeout_seconds,
         registry=SqlModelRegistry(app_engine),
-        governance=build_governance(app_engine, governance_engine),
+        governance=governance,
+        tool_dispatcher=build_tool_dispatcher(app_engine, governance),
         usage_store=SqlUsageStore(app_engine),
         pipeline_config=ExecutionPipelineConfig(
             circuit_breaker_failure_threshold=gw.circuit_breaker_failure_threshold,

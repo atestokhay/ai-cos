@@ -31,3 +31,6 @@ class AllowAllGovernance:
 
     def check_budget(self, request: BudgetCheckRequest) -> BudgetVerdict:
         return BudgetVerdict(allowed=True)
+
+    def granted_tools(self) -> dict[str, PermissionLevel]:
+        return {"model_call": PermissionLevel.L0}

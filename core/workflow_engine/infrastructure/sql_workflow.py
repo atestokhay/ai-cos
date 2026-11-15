@@ -11,12 +11,13 @@ from collections.abc import Sequence
 
 from sqlalchemy import Connection, Engine, bindparam, text
 
+from core.contracts.records import RecordKind, RecordStatus
 from core.workflow_engine.domain.entities import Evidence, Record, Task
 from core.workflow_engine.domain.states import TaskState
 
 _TASK_COLUMNS = (
     "id, project_id, department, state, acceptance_criteria, revision_round, "
-    "deadline, budget_envelope, parent_task_id"
+    "owner_agent_id, deadline, budget_envelope, parent_task_id"
 )
 
 
@@ -34,6 +35,7 @@ def _task(row) -> Task:
         state=TaskState(row.state),
         acceptance_criteria=row.acceptance_criteria,
         revision_round=row.revision_round,
+        owner_agent_id=_as_uuid(row.owner_agent_id),
         deadline=row.deadline,
         budget_envelope=row.budget_envelope,
         parent_task_id=_as_uuid(row.parent_task_id),
@@ -205,6 +207,47 @@ class SqlRecordStore:
                 {"id": str(task_id)},
             ).scalars()
             return frozenset(senders)
+
+    def list_for_task(self, task_id: uuid.UUID) -> list[Record]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, task_id, run_id, kind, payload, sender, receiver, status "
+                    "FROM record WHERE task_id = :id AND status <> 'rejected' "
+                    "ORDER BY created_at, id"
+                ),
+                {"id": str(task_id)},
+            ).all()
+        return [
+            Record(
+                id=_as_uuid(row.id),
+                task_id=_as_uuid(row.task_id),
+                run_id=_as_uuid(row.run_id),
+                kind=RecordKind(row.kind),
+                payload=row.payload,
+                sender=row.sender,
+                receiver=row.receiver,
+                status=RecordStatus(row.status),
+            )
+            for row in rows
+        ]
+
+    def exists_for_job(self, job_id: uuid.UUID, kind: RecordKind) -> bool:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                text(
+                    """
+                    SELECT 1 FROM record rec
+                    JOIN run ON run.id = rec.run_id
+                    WHERE run.job_id = :job_id
+                      AND rec.kind = :kind
+                      AND rec.status <> 'rejected'
+                    LIMIT 1
+                    """
+                ),
+                {"job_id": str(job_id), "kind": kind.value},
+            ).one_or_none()
+        return found is not None
 
 
 class SqlEvidenceStore:

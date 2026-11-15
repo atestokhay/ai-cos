@@ -17,7 +17,9 @@ class ToolDefinition(BaseModel):
 class ModelCallRequest(BaseModel):
     model_config = {"frozen": True}
 
-    model_id: str
+    # Explicit model, or empty to let the gateway choose one for `tier`.
+    model_id: str = ""
+    tier: str | None = None
     messages: list[dict[str, Any]]
     tools: list[ToolDefinition] = Field(default_factory=list)
     response_schema: dict[str, Any] | None = None

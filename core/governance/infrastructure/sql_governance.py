@@ -42,9 +42,13 @@ _AUDIT_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"audit_log").digest()[:8], "big", signed=True
 )
 
-# The only rule until Git-backed policy storage exists: a model call is L0.
-# Every other tool stays unknown, which evaluate() treats as L4/deny.
-_BASELINE_RULES = {"model_call": PermissionLevel.L0}
+# The only rules until Git-backed policy storage exists: a model call and the
+# read-only read_task_history tool, both L0. Every other tool stays unknown,
+# which evaluate() treats as L4/deny.
+_BASELINE_RULES = {
+    "model_call": PermissionLevel.L0,
+    "read_task_history": PermissionLevel.L0,
+}
 
 
 def _audit_chain_hash(entry: AuditEntry) -> str:
@@ -212,8 +216,8 @@ class SqlPolicyStore:
         )
 
     def load_policy(self) -> Policy:
-        """Stub until policy storage is implemented: allows model_call at L0 and
-        nothing else. The rule is a code constant, not founder-managed policy;
+        """Stub until policy storage is implemented: allows model_call and
+        read_task_history at L0 and nothing else. The rule is a code constant, not founder-managed policy;
         policy rules will be loaded from Git in a future phase."""
         version = self.active_version()
         return Policy(rules=dict(_BASELINE_RULES), policy_version_id=version.id)

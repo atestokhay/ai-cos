@@ -122,12 +122,14 @@ class WorkerLoop:
     ) -> None:
         self._complete_job.mark_running(ownership)
         try:
-            for step in self._executor.plan(claim):
+            def run_step(sequence, kind, request_hash, run):
+                # Checked before every step: a worker that lost its lease stops
+                # before it calls a model or a tool again.
                 if lost.is_set():
                     raise LeaseLostError(f"job {claim.job_id}: heartbeat lost the lease")
-                self._execute_step.execute(
-                    ownership, step.sequence, step.kind, step.request_hash, step.run
-                )
+                return self._execute_step.execute(ownership, sequence, kind, request_hash, run)
+
+            self._executor.run(claim, run_step)
             if lost.is_set():
                 raise LeaseLostError(f"job {claim.job_id}: heartbeat lost the lease")
         except LeaseLostError:

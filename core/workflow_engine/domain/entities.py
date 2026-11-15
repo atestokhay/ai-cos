@@ -15,6 +15,8 @@ class Task:
     acceptance_criteria: str
     # Completed revision rounds; at most two (business-rules §6.1).
     revision_round: int = 0
+    # The agent responsible for the task; None until it is assigned.
+    owner_agent_id: uuid.UUID | None = None
     project_id: uuid.UUID | None = None
     # FK to task.id — nullable; supports subtask nesting up to depth 3.
     parent_task_id: uuid.UUID | None = None

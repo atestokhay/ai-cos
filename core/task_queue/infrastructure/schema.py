@@ -40,6 +40,7 @@ task = Table(
     Column("deadline", TIMESTAMPTZ),
     Column("budget_envelope", Numeric(18, 8)),
     Column("revision_round", Integer, nullable=False),
+    Column("owner_agent_id", UUID(as_uuid=True)),  # FK to agent.id
     Column("parent_task_id", UUID(as_uuid=True), ForeignKey("task.id", ondelete="RESTRICT")),
     Column("created_at", TIMESTAMPTZ, nullable=False),
     CheckConstraint(
@@ -95,7 +96,7 @@ job = Table(
     Column("idempotency_key", Text, nullable=False),
     Column("run_after", TIMESTAMPTZ, nullable=False),
     Column("off_peak_preference", Boolean, nullable=False),
-    Column("pinned_agent_version", UUID(as_uuid=True)),  # no FK — AgentVersion deferred
+    Column("pinned_agent_version", UUID(as_uuid=True)),  # FK to agent_version.id
     Column("fencing_generation", Integer, nullable=False),
     Column("lease_expiry", TIMESTAMPTZ),
     Column("worker_id", UUID(as_uuid=True), ForeignKey("worker.id", ondelete="SET NULL")),

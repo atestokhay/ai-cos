@@ -7,9 +7,14 @@ import socket
 import threading
 
 from apps.worker.config import WorkerSettings
-from apps.worker.executor import StubExecutor
+import httpx
+
+from apps.worker.executor import AgentExecutor, JobExecutor, StubExecutor
 from apps.worker.loop import WorkerLoop
 from apps.worker.stubs import StubReporter
+from core.agent_engine.application.run_agent import RunAgent
+from core.agent_engine.infrastructure.http_gateway import HttpGatewayClient
+from core.agent_engine.infrastructure.sql_agents import SqlAgentStore
 from core.contracts.task_queue import JobClaimResult
 from core.foundation.config import DatabaseSettings
 from core.foundation.database import create_database_engine
@@ -62,14 +67,36 @@ def main() -> None:
 
     tasks = SqlTaskStore(engine)
     records = SqlRecordStore(engine)
-    dispatch = DispatchReadyTasks(tasks, EnqueueJob(SqlJobEnqueuer(enqueue_engine)))
+    agents = SqlAgentStore(engine)
+    dispatch = DispatchReadyTasks(tasks, EnqueueJob(SqlJobEnqueuer(enqueue_engine)), agents)
     sync = SyncTasksWithJobs(tasks, SqlJobReader(engine), records)
-    reporter = StubReporter(SubmitRecord(tasks, records, SqlEvidenceStore(engine)))
+    submit_record = SubmitRecord(tasks, records, SqlEvidenceStore(engine))
 
-    def on_job_succeeded(claim: JobClaimResult) -> None:
-        # TODO(agent-engine): the Report comes from the agent run itself.
-        reporter.report(claim.task_id, claim.run_id)
-        sync.execute_for(claim.task_id)
+    gateway_http: httpx.Client | None = None
+    executor: JobExecutor
+    if settings.worker_executor == "agent":
+        gateway_http = httpx.Client(
+            base_url=settings.gateway_url, timeout=settings.gateway_timeout_seconds
+        )
+        gateway = HttpGatewayClient(
+            gateway_http, settings.internal_secret.get_secret_value()
+        )
+        executor = AgentExecutor(
+            RunAgent(agents, tasks, records, gateway, submit_record), worker.id
+        )
+
+        def on_job_succeeded(claim: JobClaimResult) -> None:
+            # The agent wrote its own record during the run.
+            sync.execute_for(claim.task_id)
+
+    else:
+        _log.warning("worker.stub_executor jobs are simulated; no agent runs")
+        executor = StubExecutor()
+        reporter = StubReporter(submit_record)
+
+        def on_job_succeeded(claim: JobClaimResult) -> None:
+            reporter.report(claim.task_id, claim.run_id)
+            sync.execute_for(claim.task_id)
 
     loop = WorkerLoop(
         worker_id=worker.id,
@@ -78,7 +105,7 @@ def main() -> None:
         execute_step=ExecuteStep(SqlStepStore(engine)),
         complete_job=CompleteJob(SqlJobCompletion(engine)),
         recover_expired=RecoverExpired(SqlRecovery(engine)),
-        executor=StubExecutor(),
+        executor=executor,
         heartbeat_seconds=settings.worker_heartbeat_seconds,
         poll_seconds=settings.worker_poll_seconds,
         on_job_succeeded=on_job_succeeded,
@@ -96,6 +123,8 @@ def main() -> None:
         registry.mark_dead(worker.id)
         engine.dispose()
         enqueue_engine.dispose()
+        if gateway_http is not None:
+            gateway_http.close()
         _log.info("worker.stopped worker_id=%s", worker.id)
 
 

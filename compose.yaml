@@ -128,6 +128,45 @@ services:
       # Second identity, used only to enqueue the jobs of dispatched tasks.
       ENQUEUE_DB_USER: app
       ENQUEUE_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      # `stub` simulates jobs; `agent` runs the pinned agent through the gateway
+      # (start it with `--profile agents`).
+      WORKER_EXECUTOR: ${WORKER_EXECUTOR:-stub}
+      GATEWAY_URL: http://gateway:8100
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  gateway:
+    # Opt-in (`--profile agents`): needs a provider key. The only process that
+    # holds provider credentials and the governance database identity. It
+    # publishes no port; only the backend network reaches it.
+    profiles: ["agents"]
+    build:
+      context: .
+      target: runtime
+    command:
+      - uvicorn
+      - --factory
+      - apps.gateway.asgi:create_app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8100"
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: aicos
+      DB_USER: app
+      DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy

@@ -293,7 +293,8 @@ def test_app_can_insert_and_select_task_and_job(app_conn: Connection) -> None:
         "DELETE FROM job",
         "UPDATE task SET state = 'accepted'",
         "DELETE FROM task",
-        "SELECT * FROM run",
+        # run is readable by app since 0032 (gateway resolves run -> task)
+        "UPDATE run SET state = 'succeeded'",
         "SELECT * FROM step",
         "SELECT * FROM worker",
         "SELECT fn_worker_check_emergency()",

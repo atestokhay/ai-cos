@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Protocol
 
+from core.contracts.records import RecordKind
 from core.task_queue.domain.states import JobState
 from core.workflow_engine.domain.entities import Evidence, Record, Task
 from core.workflow_engine.domain.states import TaskState
@@ -56,10 +57,24 @@ class RecordStorePort(Protocol):
         """Senders of the task's Report records."""
         ...
 
+    def list_for_task(self, task_id: uuid.UUID) -> list[Record]:
+        """The task's records that were not rejected, oldest first."""
+        ...
+
+    def exists_for_job(self, job_id: uuid.UUID, kind: RecordKind) -> bool:
+        """True if any run of the job already wrote a record of this kind."""
+        ...
+
 
 class EvidenceStorePort(Protocol):
     def add(self, evidence: Evidence) -> None: ...
     def exists_for(self, task_id: uuid.UUID) -> bool: ...
+
+
+class AgentVersionResolverPort(Protocol):
+    def active_version_for(self, agent_id: uuid.UUID) -> uuid.UUID | None:
+        """Id of the agent's active version, or None if it has none."""
+        ...
 
 
 class JobStatusPort(Protocol):
