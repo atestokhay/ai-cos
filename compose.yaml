@@ -12,6 +12,7 @@ services:
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     volumes:
       # PostgreSQL 18 images keep data in a versioned directory below this path.
       - pgdata:/var/lib/postgresql
@@ -36,8 +37,14 @@ services:
       POSTGRES_DB: aicos
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     volumes:
       - ./docker/postgres/ensure-roles.sh:/scripts/ensure-roles.sh:ro
+    tmpfs:
+      # Prevents the postgres image's VOLUME /var/lib/postgresql/data
+      # instruction from creating an orphaned anonymous volume; this
+      # container uses only the psql client and never starts a server.
+      - /var/lib/postgresql/data
     depends_on:
       db:
         condition: service_healthy
@@ -78,6 +85,7 @@ services:
       # Exposed for integration tests only. The runtime process uses only DB_PASSWORD above.
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
@@ -99,6 +107,29 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    networks:
+      - backend
+
+  worker:
+    # Opt-in (`--profile worker`): a running worker claims queued jobs, which
+    # would race the integration tests that drive the queue themselves.
+    profiles: ["worker"]
+    build:
+      context: .
+      target: runtime
+    command: ["python", "-m", "apps.worker.main"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: aicos
+      DB_USER: worker
+      DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - backend
 

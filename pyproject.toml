@@ -46,7 +46,7 @@ name = "core package layering (a new core package must be placed here)"
 type = "layers"
 containers = ["core"]
 exhaustive = true
-layers = ["health | model_router | governance", "contracts | foundation"]
+layers = ["health | model_router | governance | task_queue", "contracts | foundation"]
 
 [[tool.importlinter.contracts]]
 name = "health module layering"
@@ -113,3 +113,30 @@ name = "gateway routes must not reach governance infrastructure"
 type = "forbidden"
 source_modules = ["apps.gateway.routes"]
 forbidden_modules = ["core.governance.infrastructure"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue module layering"
+type = "layers"
+containers = ["core.task_queue"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.task_queue.domain",
+    "core.task_queue.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue must not depend on apps"
+type = "forbidden"
+source_modules = ["core.task_queue"]
+forbidden_modules = ["apps"]
+
+[[tool.importlinter.contracts]]
+name = "worker makes no policy decisions and holds no gateway code"
+type = "forbidden"
+source_modules = ["apps.worker"]
+forbidden_modules = ["core.governance", "core.model_router", "apps.gateway", "apps.api"]

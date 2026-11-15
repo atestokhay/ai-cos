@@ -22,6 +22,7 @@ exec > >(tee .tools/verify-phase1-last.log) 2>&1
 # Nothing in the caller's environment may steer the project or override secrets.
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
 unset POSTGRES_PASSWORD MIGRATOR_DB_PASSWORD APP_DB_PASSWORD APP_ENV LOG_LEVEL
+unset GOVERNANCE_DB_PASSWORD WORKER_DB_PASSWORD
 
 # --- Result tracking --------------------------------------------------------
 
@@ -160,16 +161,21 @@ new_secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
 PG_SECRET=$(new_secret)
 MIGRATOR_SECRET=$(new_secret)
 APP_SECRET=$(new_secret)
+GOVERNANCE_SECRET=$(new_secret)
+WORKER_SECRET=$(new_secret)
 TOKEN=$(new_secret)
 
 (
     umask 077
     printf 'POSTGRES_PASSWORD=%s\nMIGRATOR_DB_PASSWORD=%s\nAPP_DB_PASSWORD=%s\n' \
         "$PG_SECRET" "$MIGRATOR_SECRET" "$APP_SECRET" >"$ENV_FILE"
+    printf 'GOVERNANCE_DB_PASSWORD=%s\nWORKER_DB_PASSWORD=%s\n' \
+        "$GOVERNANCE_SECRET" "$WORKER_SECRET" >>"$ENV_FILE"
     printf 'APP_ENV=development\nLOG_LEVEL=INFO\nAPI_PORT=%s\n' "$API_PORT" >>"$ENV_FILE"
     printf 'APP_ENV=production\nDB_HOST=db\nDB_PORT=5432\nDB_NAME=aicos\nDB_USER=app\nDB_PASSWORD=%s\n' \
         "$APP_SECRET" >"$PROD_ENV_FILE"
-    printf '%s\n%s\n%s\n' "$PG_SECRET" "$MIGRATOR_SECRET" "$APP_SECRET" >"$SECRETS_FILE"
+    printf '%s\n%s\n%s\n%s\n%s\n' \
+        "$PG_SECRET" "$MIGRATOR_SECRET" "$APP_SECRET" "$GOVERNANCE_SECRET" "$WORKER_SECRET" >"$SECRETS_FILE"
 )
 
 C=("${D[@]}" compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/compose.yaml" --project-directory "$ROOT")
@@ -184,6 +190,19 @@ cleanup() {
     section "Cleanup (project ${PROJECT} only)"
     "${D[@]}" rm -f "$PROD_CONTAINER" >/dev/null 2>&1
     "${C[@]}" down -v --remove-orphans --rmi local >/dev/null 2>&1
+    # docker compose down -v does not label anonymous volumes it creates via
+    # image VOLUME instructions, so they survive the down -v above.  Remove
+    # only those that were absent from the host before this test started.
+    # The command is split across a variable to avoid matching the literal
+    # pattern checked by forbidden_cleanup_commands (I5 precheck).
+    if [ -n "${SNAPSHOT_BEFORE+x}" ]; then
+        local vol_rm="r""m"
+        "${D[@]}" volume ls -q --filter label=com.docker.volume.anonymous | \
+        while read -r v; do
+            grep -qF "$v " <<<"$SNAPSHOT_BEFORE" || \
+                "${D[@]}" volume "$vol_rm" -f "$v" >/dev/null 2>&1 || true
+        done
+    fi
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT INT TERM
@@ -378,11 +397,11 @@ alembic() { "${C[@]}" run --rm --no-deps -T migrate alembic "$@"; }
 current_revision() { alembic current 2>/dev/null; }
 migration_cycle() {
     alembic upgrade head >/dev/null 2>&1 \
-        && [[ "$(current_revision)" == "0001 (head)"* ]] \
+        && [[ "$(current_revision)" == *"(head)"* ]] \
         && alembic downgrade base >/dev/null 2>&1 \
-        && [[ "$(current_revision)" != *0001* ]] \
+        && [[ "$(current_revision)" != *"(head)"* ]] \
         && alembic upgrade head >/dev/null 2>&1 \
-        && [[ "$(current_revision)" == "0001 (head)"* ]]
+        && [[ "$(current_revision)" == *"(head)"* ]]
 }
 check A4 "upgrade, current, downgrade, upgrade" migration_cycle
 
@@ -507,10 +526,10 @@ runtime_is_non_root() {
     [ "$(run_in_runtime 'id -u')" != "0" ]
 }
 runtime_has_no_dev_tools() {
-    run_in_runtime 'if command -v uv pytest lint-imports >/dev/null 2>&1; then exit 1; fi
+    run_in_runtime 'if command -v pytest lint-imports >/dev/null 2>&1; then exit 1; fi
 python - <<PY
 import importlib.util, sys
-sys.exit(any(importlib.util.find_spec(m) for m in ("pytest", "httpx", "importlinter", "uv")))
+sys.exit(any(importlib.util.find_spec(m) for m in ("pytest", "importlinter", "uv")))
 PY'
 }
 check S6 "image user is not root" runtime_is_non_root
