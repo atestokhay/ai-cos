@@ -109,3 +109,9 @@ doubles exist only inside the test suite.
 - Tool definitions go out as OpenAI-compatible function tools `{"type": "function", "function": {name, description, parameters}}`; a tool with no declared parameters gets `{"type": "object", "properties": {}}` because function tools need an object schema.
 - The response's `model_id` is now the selected model's id; it was the request's (empty when the tier chose the model).
 - Verified: request bodies on a scripted transport, and the Agent Engine's full tool loop (assistant `tool_calls`, `tool` reply with `tool_call_id`) through the real adapter. Not verified against the live API.
+
+### B. Configurable WebAuthn relying party
+- The RP id and origins were already read from `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS` (no host name in code; compose only defaults to `localhost`).
+- Added start-up validation: the RP id is a bare host name; each origin is `scheme://host[:port]`, belongs to the RP id (equal or a subdomain), and uses https unless the host is `localhost`. A misconfigured API or gateway now fails at start instead of at the first passkey prompt.
+- `admin setup-code` also prints the address to open, since passkeys work only there.
+- Tests: registration and sign-in on a `*.ts.net`, a `localhost` and a subdomain origin; a localhost passkey fails on the new RP; the same key with a different origin is refused; misconfigurations fail. The software authenticator moved to `tests/softauthn.py`. No live device test (no Tailscale yet).

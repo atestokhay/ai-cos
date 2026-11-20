@@ -11,7 +11,7 @@ is lost (api-spec §2). Running it requires shell access to the core server.
 import argparse
 import sys
 
-from core.foundation.config import DatabaseSettings
+from core.foundation.config import DatabaseSettings, WebAuthnSettings
 from core.foundation.database import create_database_engine
 from core.identity.application.use_cases import Recovery, Sessions
 from core.identity.infrastructure.sql_identity import SqlIdentityStore
@@ -32,6 +32,13 @@ def main(argv: list[str] | None = None) -> int:
         engine.dispose()
     print("Setup code (valid for 15 minutes, single session):", file=sys.stderr)
     print(code)
+    try:
+        origins = WebAuthnSettings().origins
+    except ValueError:
+        origins = []
+    if origins:
+        # Passkeys work only on this origin; any other address will fail.
+        print(f"Open {origins[0]} and enter the code.", file=sys.stderr)
     return 0
 
 

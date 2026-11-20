@@ -1,5 +1,7 @@
 """Environment-based settings. Values come only from the process environment."""
 
+from urllib.parse import urlsplit
+
 from enum import StrEnum
 from typing import Literal, Self
 
@@ -64,3 +66,24 @@ class WebAuthnSettings(_EnvSettings):
     @property
     def origins(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.webauthn_origins.split(",") if o.strip()]
+
+    @model_validator(mode="after")
+    def _origins_belong_to_the_rp(self) -> Self:
+        """Fail at start-up, not at the first passkey prompt: browsers refuse a
+        relying party whose id is not the origin's host (or a parent of it),
+        and WebAuthn needs HTTPS except on localhost."""
+        rp_id = self.webauthn_rp_id.strip().lower()
+        if "/" in rp_id or ":" in rp_id:
+            raise ValueError("WEBAUTHN_RP_ID is a host name, without scheme or port")
+        if not self.origins:
+            raise ValueError("WEBAUTHN_ORIGINS needs at least one origin")
+        for origin in self.origins:
+            parsed = urlsplit(origin)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme not in ("https", "http") or not host or parsed.path:
+                raise ValueError(f"WEBAUTHN_ORIGINS entry '{origin}' is not scheme://host[:port]")
+            if host != rp_id and not host.endswith("." + rp_id):
+                raise ValueError(f"origin '{origin}' does not belong to WEBAUTHN_RP_ID '{rp_id}'")
+            if parsed.scheme == "http" and host != "localhost":
+                raise ValueError(f"origin '{origin}' must use https (only localhost may use http)")
+        return self

@@ -40,7 +40,7 @@ sudo docker compose exec api python -m apps.api.admin setup-code "Your Name"
 
 Open <http://localhost:8000> in Chrome, Edge or Firefox, enter the code, and create a passkey. Then in **Settings** add a second passkey (another device or a security key) and generate offline recovery codes. The setup code is also the break-glass recovery if every passkey and recovery code is lost; it needs shell access to the server.
 
-**Using a phone.** Passkeys are bound to a site and need HTTPS (only `localhost` is exempt). Put a TLS-terminating reverse proxy in front of `127.0.0.1:8000` (for example Caddy with your domain), set `WEBAUTHN_RP_ID=cos.example.com` and `WEBAUTHN_ORIGINS=https://cos.example.com` in `.env`, and restart. Install the PWA from the browser menu.
+**Using a phone.** Passkeys are bound to one site and need HTTPS (only `localhost` is exempt). The simplest private route is Tailscale: install it on the server and the phone, enable MagicDNS and HTTPS certificates in the Tailscale admin console, run `sudo tailscale serve --bg 8000`, then set `WEBAUTHN_RP_ID=<machine>.<tailnet>.ts.net` and `WEBAUTHN_ORIGINS=https://<machine>.<tailnet>.ts.net` in `.env` and restart. A domain with a TLS reverse proxy works the same way. Passkeys registered on another address do not work on the new one: issue a new setup code, register again on the new address, then revoke the old passkeys in Settings. The API and the gateway refuse to start if the origin does not belong to the RP id or uses http off `localhost`. Install the PWA from the browser menu.
 
 ## Using it
 
