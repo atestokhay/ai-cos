@@ -153,3 +153,10 @@ doubles exist only inside the test suite.
 - **Service (`apps/runner/server.py`):** one endpoint `POST /v1/runs`, signed requests only (E), no docs. Not in compose; nothing calls it.
 - **Import contract:** `apps.runner` may not import SQLAlchemy, Psycopg, httpx, `core.foundation` or any control-plane package.
 - **Verified:** the exact docker arguments, image allow-list, path rules, timeout kill, symlink refusal, cleanup, the start guard, signed/unsigned requests. **Not verified:** real containers — Docker was not reachable without `sudo`. Four live tests (non-root uid, no network, read-only root, wall-clock limit) run with `AICOS_TEST_DOCKER=1`.
+
+### G. Code tools (test-only)
+- `write_file`, `read_file`, `run_tests` (`core/tool_registry/domain/code_tools.py`), all L0 (business-rules §9.2: sandbox-local work). **Not registered:** `BUILTIN_TOOLS` and the baseline policy are unchanged; neither the gateway nor the worker imports them (a test asserts this).
+- `run_tests` takes a **profile name**, never a command: the gateway maps it to a fixed image and argument list. Paths are plain relative paths (schema pattern: no absolute, `..`, `.` or empty segments). The result returned to the model is bounded and labelled as data.
+- **Workspace:** a `TaskWorkspacePort`; only an in-memory implementation exists, in the test suite. Durable storage belongs to the project workspace volume on the Runner host (§4.2) and is not built.
+- **Open for production:** sandbox results as `test` evidence need a write path (the gateway's app role cannot insert evidence today) — decide when the Runner host exists.
+- **Verified end to end in tests:** an Agent Engine run writes two files and calls `run_tests` through the real `ToolDispatcher` (governance verdicts, requested-tools check, schemas) and the signed `RunnerClient` to the mock Runner, then reports; policy denial and unrequested tools are refused and recorded; bad paths, extra arguments and unknown profiles never reach the Runner.
