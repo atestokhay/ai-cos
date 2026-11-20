@@ -44,6 +44,8 @@ Open <http://localhost:8000> in Chrome, Edge or Firefox, enter the code, and cre
 
 **Notifications.** Push needs the HTTPS address above. Generate a VAPID key with `sudo docker compose exec gateway python -m apps.gateway.admin vapid-keys`, put the printed `VAPID_PRIVATE_KEY` line in `.env`, restart, then use **Settings → Notifications → Enable on this device** on each device. On iPhone and iPad, first add AI-COS to the Home Screen (Share → Add to Home Screen) and enable notifications from the installed app (iOS 16.4+). Categories: approvals, blocked escalations, budget thresholds, health alerts, completions.
 
+**Connected accounts.** Company and product account credentials (a GitHub App, an e-mail sending service, a hosting API) live only in the gateway: put a `credentials.json` (format in `core/credentials/infrastructure/file_source.py`) and any key files in `./secrets/`, `chmod 600` them and `sudo chown 10001` them (the gateway's user), then restart the gateway. Each credential names its owner (`company` or a `product`) and the scopes it may be used for; personal accounts are refused. Every use is written to the audit log. **System → Connected accounts** lists them without values.
+
 ## Using it
 
 1. **Command → New project**: name and specification (typed or imported from Markdown). The text is stored verbatim as SpecVersion 1 with its SHA-256.

@@ -207,6 +207,7 @@ Logical core packages:
 | PostgreSQL credentials | Core server process environments | The relevant DB role; governance role for the gateway only |
 | Model provider API key | Gateway environment | Gateway |
 | GitHub App private key | Gateway | Gateway; issues short-lived installation tokens |
+| Company and product account credentials (e-mail sending, hosting API, …) | Gateway (`core/credentials`, file mounted only into the gateway) | Gateway adapters, per scope; every use audited |
 | Runner request-signing key | Gateway | The Runner holds only the verification public key |
 | Passkey | Public key in the DB | Private key only on the founder's device |
 | Backup encryption key | Backup job and the founder's offline copy | Backup process |

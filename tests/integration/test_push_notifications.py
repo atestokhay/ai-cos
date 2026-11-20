@@ -184,3 +184,25 @@ def test_categories_can_be_narrowed(system, phone):
     updated = system.post(f"/api/push/subscriptions/{created['id']}", {"categories": ["health", "approval"]})
     assert updated.json()["categories"] == ["approval", "health"]
     assert json.dumps(updated.json())
+
+
+def test_connected_accounts_are_described_without_secrets(system, phone, tmp_path):
+    import os
+    from apps.gateway.execution.credentials import build_vault
+    from core.governance.infrastructure.sql_governance import SqlAuditLog
+
+    path = tmp_path / "credentials.json"
+    path.write_text(json.dumps({"credentials": [{
+        "kind": "hosting_api", "account": "acme-host", "owner": "company", "scopes": ["site:landing"],
+        "secrets": {"api_token": "tok-should-never-leave"}}]}))
+    os.chmod(path, 0o600)
+    system.gateway_app.state.credentials = build_vault(str(path), SqlAuditLog(system.governance_engine))
+    try:
+        response = system.api.get("/api/credentials")
+        assert response.status_code == 200
+        assert response.json() == [{"kind": "hosting_api", "account": "acme-host", "owner": "company",
+                                     "product": None, "scopes": ["site:landing"],
+                                     "fields": ["api_token"], "public": {}}]
+        assert "tok-should-never-leave" not in response.text
+    finally:
+        system.gateway_app.state.credentials = None

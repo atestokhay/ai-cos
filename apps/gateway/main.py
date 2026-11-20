@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from apps.gateway.execution.founder import FounderGovernance
+from core.credentials.application.vault import CredentialVault
 from apps.gateway.execution.notifications import (
     ApprovalNotifier,
     BackgroundLoop,
@@ -52,6 +53,7 @@ def create_app(
     run_scopes: RunScopeResolver | None = None,
     push: PushServices | None = None,
     background: BackgroundLoop | None = None,
+    credentials: "CredentialVault | None" = None,
 ) -> "FastAPI":
     @asynccontextmanager
     async def lifespan(_: "FastAPI") -> AsyncIterator[None]:
@@ -108,6 +110,7 @@ def create_app(
         app.include_router(approval_router)
     app.state.push = push
     app.state.background = background
+    app.state.credentials = credentials
     return app
 
 
@@ -233,7 +236,9 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
     from core.model_router.infrastructure.sql_registry import SqlModelRegistry
     from core.model_router.infrastructure.sql_usage import SqlUsageStore
 
+    from apps.gateway.execution.credentials import build_vault
     from core.foundation.config import WebAuthnSettings
+    from core.governance.infrastructure.sql_governance import SqlAuditLog
     from core.governance.infrastructure.sql_governance import SqlRunScopeResolver
 
     gw = GatewaySettings()
@@ -264,6 +269,7 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
         run_scopes=SqlRunScopeResolver(app_engine),
         push=push,
         background=build_background(app_engine, push),
+        credentials=build_vault(gw.credentials_file, SqlAuditLog(governance_engine)),
     )
 
 

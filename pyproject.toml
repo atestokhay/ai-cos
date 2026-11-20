@@ -52,7 +52,7 @@ layers = [
     "orchestrator",
     "agent_engine",
     "workflow_engine",
-    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials",
     "contracts | foundation",
 ]
 
@@ -270,3 +270,21 @@ name = "notifications domain and application stay framework free"
 type = "forbidden"
 source_modules = ["core.notifications.domain", "core.notifications.application"]
 forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "http_ece", "cryptography"]
+
+[[tool.importlinter.contracts]]
+name = "credentials module layering"
+type = "layers"
+containers = ["core.credentials"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "credentials domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.credentials.domain", "core.credentials.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "account credentials are reachable only from the gateway (architecture 4.3)"
+type = "forbidden"
+source_modules = ["apps.api", "apps.worker", "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue"]
+forbidden_modules = ["core.credentials"]

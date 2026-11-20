@@ -611,7 +611,10 @@ export async function memory({ sub }) {
 
 // -- System ----------------------------------------------------------------------------------------
 export async function system() {
-  const s = await api.get("/api/system");
+  const [s, accounts] = await Promise.all([
+    api.get("/api/system"),
+    api.get("/api/credentials").catch(() => []),
+  ]);
   return h("div", {},
     title("System"),
     section("Health", kv([
@@ -620,7 +623,12 @@ export async function system() {
     ])),
     section("Workers", s.workers.length ? h("ul", {}, s.workers.map((w) => h("li", {},
       `${w.hostname} · ${w.state} · heartbeat ${fmtRelative(w.last_heartbeat)}`))) : empty("No live worker.")),
-    section("Job queue", kv(Object.entries(s.jobs).map(([k, v]) => [k, String(v)]))));
+    section("Job queue", kv(Object.entries(s.jobs).map(([k, v]) => [k, String(v)]))),
+    section("Connected accounts", accounts.length ? h("div", { class: "rows" }, accounts.map((a) =>
+      h("div", { class: "row" }, h("div", { class: "row-main" },
+        h("span", { class: "row-title" }, `${a.kind.replace(/_/g, " ")} · ${a.account}`),
+        h("span", { class: "row-sub" }, `${a.owner}${a.product ? " " + a.product : ""} · ${a.scopes.join(", ")}`)))))
+      : empty("No company or product account is connected. Credentials are configured on the server only.")));
 }
 
 // -- Settings -------------------------------------------------------------------------------------

@@ -165,3 +165,12 @@ def push_test(request: Request, x_founder_session: str | None = Header(default=N
     if push is None or push.sender is None:
         return {"configured": False, "delivered": 0}
     return {"configured": True, "delivered": push.send_test()}
+
+
+@router.get("/credentials")
+def credentials(request: Request, x_founder_session: str | None = Header(default=None)) -> list[dict]:
+    """Connected company and product accounts: kinds, scopes and which fields
+    are present. Never a secret value."""
+    _founder(request, x_founder_session)
+    vault = request.app.state.credentials
+    return [] if vault is None else vault.describe()

@@ -30,5 +30,12 @@ class GatewaySettings(BaseSettings):
     # mailto: or https: contact for push services; defaults to the PWA origin.
     vapid_subject: str | None = None
 
+    # Company and product account credentials (core/credentials). A missing
+    # file means no account is connected.
+    credentials_file: str = Field(
+        default="/run/aicos/credentials.json", min_length=1,
+        validation_alias="AICOS_CREDENTIALS_FILE",
+    )
+
     # Identifies the pricing snapshot used to calculate costs.
     price_table_version: str = Field(default="v1", min_length=1)

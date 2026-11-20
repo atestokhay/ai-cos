@@ -138,3 +138,9 @@ def providers(request: Request) -> dict:
             raise
         status = None
     return {"providers": status, "models": request.app.state.read_models.models()}
+
+
+@router.get("/credentials")
+def credentials(request: Request) -> list[dict]:
+    """Connected accounts as the gateway describes them (no secret values)."""
+    return _gw(request, "GET", "/credentials")

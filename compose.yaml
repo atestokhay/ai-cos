@@ -182,9 +182,14 @@ services:
       # Web Push: `python -m apps.gateway.admin vapid-keys`; empty = push off.
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Company/product account credentials (README "Connected accounts").
+      AICOS_CREDENTIALS_FILE: /run/aicos/credentials.json
       # Must match the API: the gateway verifies approval passkeys itself.
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:8000}
+    volumes:
+      # Only the gateway mounts the credentials directory (architecture §4.3).
+      - ${AICOS_CREDENTIALS_DIR:-./secrets}:/run/aicos:ro
     healthcheck:
       test:
         - CMD
