@@ -409,3 +409,16 @@ def test_the_pwa_shell_is_served_under_the_strict_policy(system: V1System) -> No
     assert "script-src 'self'" in page.headers["content-security-policy"]
     for asset in ("/app.js", "/views.js", "/sw.js", "/manifest.webmanifest", "/styles.css"):
         assert client.get(asset).status_code == 200, asset
+
+
+def test_task_history_is_not_starved_by_tasks_without_a_project(system, engines):
+    """Regression: accepted work without a project (e.g. older rows) was
+    returned first on every sweep and blocked newer tasks' history."""
+    _, worker, _ = engines
+    from core.foundation.ids import new_uuid7 as _id
+    with worker.begin() as conn:
+        for _ in range(25):
+            conn.execute(text("INSERT INTO task (id, department, state, kind, title) "
+                              "VALUES (:id, 'business', 'accepted', 'work', 'orphan')"), {"id": str(_id())})
+    rows = system.orchestrator.accepted_work_without_history(20)
+    assert all(r["project_id"] is not None for r in rows)

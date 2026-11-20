@@ -406,6 +406,9 @@ class SqlOrchestratorStore:
                             ORDER BY r.created_at DESC LIMIT 1) AS summary
                     FROM task t
                     WHERE t.state = 'accepted' AND t.kind = 'work'
+                      -- Project memory needs a project; tasks without one would
+                      -- otherwise stay first in line forever and starve the rest.
+                      AND t.project_id IS NOT NULL
                       AND NOT EXISTS (SELECT 1 FROM memory_entry m WHERE m.kind = 'task_history'
                                       AND m.source = 'task:' || t.id::text)
                     ORDER BY t.created_at LIMIT :n
