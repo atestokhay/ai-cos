@@ -36,6 +36,7 @@ from core.governance.application.founder_actions import (
     SetBudgetCap,
 )
 from core.governance.application.ports import (
+    ApprovalNotifierPort,
     ApprovalStorePort,
     BudgetWriterPort,
     EmergencyControlPort,
@@ -91,6 +92,7 @@ class FounderGovernance:
     set_budget: SetBudgetCap
     emergency_control: EmergencyControl
     providers: ProviderStatus
+    approval_notifier: ApprovalNotifierPort | None = None
 
     # -- identity -----------------------------------------------------------
     def require_founder(self, session_token: str | None) -> None:
@@ -239,7 +241,7 @@ class FounderGovernance:
             raise GovernanceDeniedError(
                 f"'{body.tool}' is not an L3 action under the active policy: {verdict.reason}"
             )
-        request = RequestApproval(self.approvals).execute(
+        request = RequestApproval(self.approvals, self.approval_notifier).execute(
             ActionContext(
                 tool=body.tool,
                 arguments=body.payload,

@@ -306,6 +306,7 @@ Request bodies are typed in `core/contracts/api.py` and `core/contracts/approval
 | Memory | `GET /api/memory?status=`; `POST /api/memory`, `/api/memory/{id}/review` |
 | System | `GET /api/system`, `/api/events?after=` |
 | Live updates | `GET /api/events/stream` (SSE) |
+| Web Push | `GET /api/push/config` (VAPID public key, categories); `GET/POST /api/push/subscriptions`; `POST /api/push/subscriptions/{id}` (categories), `/{id}/revoke`; `POST /api/push/test` |
 
 ### 10.3 Live updates
 
@@ -313,4 +314,8 @@ SSE messages are `id: <event id>` plus `data: {"id", "type", "subject", "payload
 
 ### 10.4 Not implemented
 
-Web Push (subscriptions, categories, quiet hours), command attachments, the priority control command, report library (weekly digest, security report), releases, and the autonomy lease check-in.
+Push quiet hours and the daily digest, command attachments, the priority control command, report library (weekly digest, security report), releases, and the autonomy lease check-in.
+
+### 10.5 Web Push
+
+Categories: `approval` (an ApprovalRequest is created), `blocked` (a Blocked record moves a task to `blocked`, or a review exhausts the revision rounds), `budget` (a 50/80/100% budget threshold of 80% or more is crossed), `health` (the gateway's readiness check changes state), `completion` (a review moves a task to `accepted`). Payload, encrypted with RFC 8291 aes128gcm: `{"category", "title", "body", "url", "tag"}` where `url` is an in-app route; no project content. VAPID (RFC 8292) with the key in the gateway only. Subscriptions are accepted only for the browsers' push services (FCM, Mozilla, Apple, Windows). Real delivery is not yet verified (no HTTPS origin).

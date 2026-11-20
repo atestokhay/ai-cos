@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import URL, Engine, create_engine
 
@@ -20,7 +21,9 @@ from apps.gateway.main import (
     build_tool_dispatcher,
     create_app as create_gateway,
 )
+from apps.gateway.execution.notifications import PushServices
 from apps.worker.executor import AgentExecutor
+from apps.worker.notifications import TaskNotifier
 from apps.worker.loop import WorkerLoop
 from core.agent_engine.application.run_agent import RunAgent
 from core.agent_engine.infrastructure.http_gateway import HttpGatewayClient
@@ -31,6 +34,12 @@ from core.governance.infrastructure.sql_governance import SqlRunScopeResolver
 from core.memory_engine.application.use_cases import RecordMemory, RetrieveContext
 from core.memory_engine.infrastructure.sql_memory import SqlMemoryStore
 from core.model_router.application.track_usage import TrackUsage
+from core.notifications.application.use_cases import DispatchNotifications, Notify
+from core.notifications.infrastructure.sql_notifications import (
+    SqlNotificationOutbox,
+    SqlSubscriptionStore,
+)
+from core.notifications.infrastructure.web_push import WebPushSender, generate_vapid_keys
 from core.model_router.infrastructure.sql_registry import SqlModelRegistry
 from core.model_router.infrastructure.sql_usage import SqlUsageStore
 from core.orchestrator.application.analysis import RunAnalysis
@@ -149,6 +158,9 @@ class V1System:
         self.app_engine, self.worker_engine = app_engine, worker_engine
         self.governance_engine = governance_engine
         self.adapter = RoleScriptedAdapter()
+        # A push service on a scripted transport: records what it receives.
+        self.push_requests: list = []
+        self.push_status = 201
         webauthn = WebAuthnSettings(webauthn_rp_id=RP_ID, webauthn_origins=ORIGIN)
 
         # gateway
@@ -159,7 +171,15 @@ class V1System:
             tool_dispatcher=build_tool_dispatcher(app_engine, governance),
             founder_factory=build_founder_governance(app_engine, governance_engine, governance, webauthn),
             run_scopes=SqlRunScopeResolver(app_engine),
+            push=PushServices(
+                subscriptions=SqlSubscriptionStore(app_engine),
+                sender=WebPushSender(
+                    httpx.Client(transport=httpx.MockTransport(self._push_service)),
+                    generate_vapid_keys()[0], ORIGIN),
+                public_key=None,
+            ),
         )
+        self.gateway_app.state.push.public_key = self.gateway_app.state.push.sender.public_key
         self.gateway_app.state.pipeline = ExecutionPipeline(
             adapters={"deepseek": self.adapter}, governance=governance,
             track_usage=TrackUsage(SqlUsageStore(app_engine)),
@@ -184,7 +204,8 @@ class V1System:
         self.tasks, self.records = tasks, records
         agents = SqlAgentStore(worker_engine)
         evidence = SqlEvidenceStore(worker_engine)
-        submit = SubmitRecord(tasks, records, evidence)
+        submit = SubmitRecord(tasks, records, evidence,
+                              TaskNotifier(Notify(SqlNotificationOutbox(worker_engine))))
         record_evidence = RecordEvidence(tasks, evidence)
         gateway = HttpGatewayClient(self.gateway_http, SECRET)
         memory = RetrieveContext(SqlMemoryStore(worker_engine))
@@ -224,6 +245,15 @@ class V1System:
                 RecordAcceptedWork(orchestrator, RecordMemory(SqlMemoryStore(worker_engine))).execute,
             ],
         )
+
+    def _push_service(self, request):
+        self.push_requests.append(request)
+        return httpx.Response(self.push_status)
+
+    def dispatch_notifications(self) -> int:
+        push = self.gateway_app.state.push
+        return DispatchNotifications(SqlNotificationOutbox(self.app_engine), push.subscriptions,
+                                     push.sender).execute()
 
     # -- worker -----------------------------------------------------------------
     def drain(self, max_iterations: int = 80) -> int:

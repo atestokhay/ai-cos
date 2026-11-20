@@ -12,6 +12,7 @@ from apps.worker.config import WorkerSettings
 
 from apps.worker.executor import AgentExecutor, JobExecutor, StubExecutor
 from apps.worker.loop import WorkerLoop
+from apps.worker.notifications import TaskNotifier
 from apps.worker.stubs import StubReporter
 from core.agent_engine.application.run_agent import RunAgent
 from core.agent_engine.infrastructure.http_gateway import HttpGatewayClient
@@ -37,6 +38,8 @@ from core.task_queue.infrastructure.sql_task_queue import (
 )
 from core.workflow_engine.application.dispatch import DispatchReadyTasks
 from core.memory_engine.application.use_cases import RecordMemory, RetrieveContext
+from core.notifications.application.use_cases import Notify
+from core.notifications.infrastructure.sql_notifications import SqlNotificationOutbox
 from core.memory_engine.infrastructure.sql_memory import SqlMemoryStore
 from core.orchestrator.application.analysis import RunAnalysis
 from core.orchestrator.application.commands import ProcessCommands
@@ -84,7 +87,11 @@ def main() -> None:
     records = SqlRecordStore(engine)
     agents = SqlAgentStore(engine)
     sync = SyncTasksWithJobs(tasks, SqlJobReader(engine), records)
-    submit_record = SubmitRecord(tasks, records, SqlEvidenceStore(engine))
+    # Blocked and accepted tasks are pushed to the founder (architecture §8).
+    submit_record = SubmitRecord(
+        tasks, records, SqlEvidenceStore(engine),
+        TaskNotifier(Notify(SqlNotificationOutbox(engine))),
+    )
 
     pauses = SqlPauseReader(engine)
     dispatch = DispatchReadyTasks(

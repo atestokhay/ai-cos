@@ -206,3 +206,7 @@ meter.meter { width: 120px; height: 10px; flex-shrink: 0; }
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom));
   z-index: 50; display: flex; flex-direction: column; gap: .5rem; width: min(92vw, 420px); }
 .toast { padding: .7rem .9rem; border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-weight: 500; }
+
+.checks { display: flex; flex-direction: column; gap: .25rem; margin: .5rem 0; }
+label.check { display: flex; align-items: center; gap: .5rem; min-height: 40px; }
+label.check input { width: auto; min-height: 0; margin: 0; }

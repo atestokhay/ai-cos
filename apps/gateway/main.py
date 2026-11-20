@@ -4,9 +4,16 @@ from sqlalchemy import Engine
 
 from apps.gateway.adapters.deepseek import DeepSeekAdapter
 from apps.gateway.errors import install_error_handlers
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from apps.gateway.execution.founder import FounderGovernance
+from apps.gateway.execution.notifications import (
+    ApprovalNotifier,
+    BackgroundLoop,
+    NotifyingBudgetAlerts,
+    PushServices,
+)
 from apps.gateway.execution.pipeline import (
     ExecutionPipeline,
     ExecutionPipelineConfig,
@@ -21,6 +28,8 @@ from core.governance.application.ports import GovernancePort
 from core.model_router.application.ports import ModelRegistryPort, UsageStorePort
 from core.model_router.application.route_request import RouteRequest
 from core.model_router.application.track_usage import TrackUsage
+from core.notifications.application.use_cases import Notify
+from core.notifications.infrastructure.sql_notifications import SqlNotificationOutbox
 
 try:
     from fastapi import FastAPI
@@ -41,11 +50,22 @@ def create_app(
     docs_enabled: bool = False,
     founder_factory: "Callable[[ExecutionPipeline], FounderGovernance] | None" = None,
     run_scopes: RunScopeResolver | None = None,
+    push: PushServices | None = None,
+    background: BackgroundLoop | None = None,
 ) -> "FastAPI":
+    @asynccontextmanager
+    async def lifespan(_: "FastAPI") -> AsyncIterator[None]:
+        if background is not None:
+            background.start()
+        yield
+        if background is not None:
+            background.stop()
+
     app = FastAPI(
         title="AI-COS Gateway",
         docs_url="/docs" if docs_enabled else None,
         redoc_url=None,
+        lifespan=lifespan,
     )
 
     adapters = {}
@@ -86,6 +106,8 @@ def create_app(
         app.state.founder = founder_factory(pipeline)
         app.include_router(founder_router)
         app.include_router(approval_router)
+    app.state.push = push
+    app.state.background = background
     return app
 
 
@@ -118,7 +140,10 @@ def build_governance(app_engine: Engine, governance_engine: Engine) -> Governanc
             budgets=SqlBudgetStore(governance_engine),
             spend=SqlSpendReader(app_engine),
             audit=SqlAuditLog(governance_engine),
-            alerts=LoggingBudgetNotifier(),
+            # The 80% and 100% alerts become budget-threshold notifications.
+            alerts=NotifyingBudgetAlerts(
+                LoggingBudgetNotifier(), Notify(SqlNotificationOutbox(app_engine))
+            ),
         ),
     )
 
@@ -189,6 +214,7 @@ def build_founder_governance(
             sessions=Sessions(identity),
             ceremonies=Ceremonies(identity, webauthn),
             decide=DecideApproval(approvals, audit),
+            approval_notifier=ApprovalNotifier(Notify(SqlNotificationOutbox(app_engine))),
             set_budget=SetBudgetCap(budgets, audit),
             emergency_control=EmergencyControl(emergency, audit),
             providers=pipeline,
@@ -211,7 +237,9 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
     from core.governance.infrastructure.sql_governance import SqlRunScopeResolver
 
     gw = GatewaySettings()
+    webauthn = WebAuthnSettings()
     governance = build_governance(app_engine, governance_engine)
+    push = build_push(app_engine, gw, webauthn)
 
     return create_app(
         internal_secret=gw.internal_secret.get_secret_value(),
@@ -231,7 +259,42 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
         ),
         docs_enabled=False,
         founder_factory=build_founder_governance(
-            app_engine, governance_engine, governance, WebAuthnSettings()
+            app_engine, governance_engine, governance, webauthn
         ),
         run_scopes=SqlRunScopeResolver(app_engine),
+        push=push,
+        background=build_background(app_engine, push),
     )
+
+
+def build_push(app_engine: Engine, gw, webauthn) -> PushServices:
+    """Push delivery when VAPID keys are configured; otherwise subscriptions
+    are kept and notifications expire unsent."""
+    import httpx
+
+    from core.notifications.infrastructure.sql_notifications import SqlSubscriptionStore
+    from core.notifications.infrastructure.web_push import WebPushSender
+
+    subscriptions = SqlSubscriptionStore(app_engine)
+    if gw.vapid_private_key is None or not gw.vapid_private_key.get_secret_value():
+        return PushServices(subscriptions=subscriptions, sender=None, public_key=None)
+    sender = WebPushSender(
+        httpx.Client(timeout=10.0),
+        gw.vapid_private_key.get_secret_value(),
+        gw.vapid_subject or webauthn.origins[0],
+    )
+    return PushServices(subscriptions=subscriptions, sender=sender, public_key=sender.public_key)
+
+
+def build_background(app_engine: Engine, push: PushServices) -> BackgroundLoop:
+    """Outbox delivery and health alerts (Phase 1 readiness check)."""
+    from core.health.application.check_readiness import CheckReadiness
+    from core.health.infrastructure.sql_probe import SqlDatabaseProbe
+    from core.notifications.application.use_cases import DispatchNotifications, HealthWatch
+
+    outbox = SqlNotificationOutbox(app_engine)
+    return BackgroundLoop([
+        DispatchNotifications(outbox, push.subscriptions, push.sender).execute,
+        HealthWatch(CheckReadiness(SqlDatabaseProbe(app_engine)), push.subscriptions,
+                    push.sender).execute,
+    ])

@@ -38,6 +38,12 @@ class ApprovalStorePort(Protocol):
     ) -> list[ApprovalRequest]: ...
 
 
+class ApprovalNotifierPort(Protocol):
+    def approval_requested(self, request: ApprovalRequest) -> None:
+        """Called once the request is stored. Must not raise."""
+        ...
+
+
 class VerdictStorePort(Protocol):
     def write(self, verdict: Verdict) -> None: ...
 

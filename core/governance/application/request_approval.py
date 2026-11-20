@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any
 
 from core.contracts.governance import ActionContext, PermissionLevel
-from core.governance.application.ports import ApprovalStorePort
+from core.governance.application.ports import ApprovalNotifierPort, ApprovalStorePort
 from core.governance.domain.entities import ApprovalRequest
 from core.governance.domain.enums import ApprovalStatus
 from core.governance.domain.risk import RiskSummarizer
@@ -25,8 +25,11 @@ def _payload_hash(payload: dict[str, Any]) -> str:
 
 
 class RequestApproval:
-    def __init__(self, store: ApprovalStorePort) -> None:
+    def __init__(
+        self, store: ApprovalStorePort, notifier: ApprovalNotifierPort | None = None
+    ) -> None:
         self._store = store
+        self._notifier = notifier
 
     def execute(
         self,
@@ -62,4 +65,7 @@ class RequestApproval:
             created_at=now,
         )
         self._store.create_request(request)
+        if self._notifier is not None:
+            # The founder is told at the moment the request exists (architecture §8).
+            self._notifier.approval_requested(request)
         return request

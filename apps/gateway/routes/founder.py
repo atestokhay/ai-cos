@@ -149,3 +149,19 @@ def policy(request: Request, x_founder_session: str | None = Header(default=None
 @router.get("/providers")
 def providers(request: Request, x_founder_session: str | None = Header(default=None)) -> list[dict]:
     return _founder(request, x_founder_session).providers.provider_status()
+
+
+@router.get("/push/public-key")
+def push_public_key(request: Request, x_founder_session: str | None = Header(default=None)) -> dict:
+    _founder(request, x_founder_session)
+    push = request.app.state.push
+    return {"public_key": None if push is None else push.public_key}
+
+
+@router.post("/push/test")
+def push_test(request: Request, x_founder_session: str | None = Header(default=None)) -> dict:
+    _founder(request, x_founder_session)
+    push = request.app.state.push
+    if push is None or push.sender is None:
+        return {"configured": False, "delivered": 0}
+    return {"configured": True, "delivered": push.send_test()}

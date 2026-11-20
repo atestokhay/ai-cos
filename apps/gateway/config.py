@@ -24,5 +24,11 @@ class GatewaySettings(BaseSettings):
     circuit_breaker_failure_threshold: int = Field(default=5, gt=0)
     circuit_breaker_cooldown_seconds: float = Field(default=60.0, gt=0)
 
+    # Web Push (RFC 8292). Generate with `python -m apps.gateway.admin vapid-keys`.
+    # Without a private key, push is off and the rest of the gateway runs.
+    vapid_private_key: SecretStr | None = None
+    # mailto: or https: contact for push services; defaults to the PWA origin.
+    vapid_subject: str | None = None
+
     # Identifies the pricing snapshot used to calculate costs.
     price_table_version: str = Field(default="v1", min_length=1)

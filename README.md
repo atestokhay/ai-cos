@@ -6,7 +6,7 @@
 
 **AI-COS is a self-hosted AI company operating system for a solo founder.** You describe a goal; the Orchestrator turns it into requirements, questions and a plan; you approve the plan with a passkey; department agents do the work and their managers review it — every model and tool call passing through a governed gateway, every cost recorded and capped, every important action approved by you.
 
-> **Status: V1 application implemented; not production-hardened.** The control plane (API + PWA, gateway, worker, PostgreSQL) runs end to end. There is **no Runner**: agents produce text work (plans, analyses, copy, reviews), never executed or deployed code. Web Push is not implemented. See [Known limits](#known-limits-and-external-setup) and [ADR-0008](docs/adr/0008-v1-application.md).
+> **Status: V1 application implemented; not production-hardened.** The control plane (API + PWA, gateway, worker, PostgreSQL) runs end to end. There is **no Runner in production**: agents produce text work (plans, analyses, copy, reviews), never executed or deployed code. Web Push is implemented but not yet verified on a real device. See [Known limits](#known-limits-and-external-setup) and [ADR-0008](docs/adr/0008-v1-application.md).
 
 ## Run AI-COS
 
@@ -41,6 +41,8 @@ sudo docker compose exec api python -m apps.api.admin setup-code "Your Name"
 Open <http://localhost:8000> in Chrome, Edge or Firefox, enter the code, and create a passkey. Then in **Settings** add a second passkey (another device or a security key) and generate offline recovery codes. The setup code is also the break-glass recovery if every passkey and recovery code is lost; it needs shell access to the server.
 
 **Using a phone.** Passkeys are bound to one site and need HTTPS (only `localhost` is exempt). The simplest private route is Tailscale: install it on the server and the phone, enable MagicDNS and HTTPS certificates in the Tailscale admin console, run `sudo tailscale serve --bg 8000`, then set `WEBAUTHN_RP_ID=<machine>.<tailnet>.ts.net` and `WEBAUTHN_ORIGINS=https://<machine>.<tailnet>.ts.net` in `.env` and restart. A domain with a TLS reverse proxy works the same way. Passkeys registered on another address do not work on the new one: issue a new setup code, register again on the new address, then revoke the old passkeys in Settings. The API and the gateway refuse to start if the origin does not belong to the RP id or uses http off `localhost`. Install the PWA from the browser menu.
+
+**Notifications.** Push needs the HTTPS address above. Generate a VAPID key with `sudo docker compose exec gateway python -m apps.gateway.admin vapid-keys`, put the printed `VAPID_PRIVATE_KEY` line in `.env`, restart, then use **Settings → Notifications → Enable on this device** on each device. On iPhone and iPad, first add AI-COS to the Home Screen (Share → Add to Home Screen) and enable notifications from the installed app (iOS 16.4+). Categories: approvals, blocked escalations, budget thresholds, health alerts, completions.
 
 ## Using it
 
@@ -114,7 +116,7 @@ stateDiagram-v2
 
 - **No Runner, GitHub, deployment or publishing.** No code is executed anywhere; engineering work yields text. Code-related completion criteria (CI evidence) cannot be met yet.
 - **Model provider:** DeepSeek is the only adapter; it has not been exercised against the live API in this repository. Tool definitions may need the OpenAI-compatible `{"type": "function"}` wrapper (ADR-0007).
-- **No Web Push**, notification categories or quiet hours. Live updates (SSE) work while the PWA is open.
+- **Web Push is implemented but not verified with a real browser** (it needs an HTTPS origin). Quiet hours and the daily digest are not implemented.
 - **HTTPS and a domain** are needed for passkeys on a phone (reverse proxy, see above).
 - **Backups** are not automated: use `pg_dump` as the `postgres` user and test a restore.
 - Rate limits are per API process; run one API process. Budget reservations are not persisted (concurrent calls can overshoot a cap slightly).

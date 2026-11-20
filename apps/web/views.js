@@ -662,7 +662,80 @@ export async function settings({ auth }) {
         h("span", { class: "row-sub" }, `started ${fmtRelative(s.created_at)} · expires ${fmtRelative(s.expires_at)}`)),
       s.current ? null : button("Sign out", async () => { await api.post(`/api/auth/sessions/${s.id}/revoke`); render(); }, "ghost")))),
     button("Sign out of this device", signOut, "secondary")),
-    section("Notifications", h("p", { class: "muted" }, "Live updates use an open connection while AI-COS is open. Web Push is not available in this version.")));
+    await notificationsSection());
+}
+
+const CATEGORY_LABELS = {
+  approval: "Approvals", blocked: "Blocked escalations", budget: "Budget thresholds",
+  health: "Health alerts", completion: "Completions",
+};
+
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent || "")
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function isStandalone() {
+  return navigator.standalone === true
+    || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+}
+
+function keyBytes(b64url) {
+  const pad = "=".repeat((4 - (b64url.length % 4)) % 4);
+  const raw = atob((b64url + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function notificationsSection() {
+  const [config, subs] = await Promise.all([api.get("/api/push/config"), api.get("/api/push/subscriptions")]);
+  const supportedHere = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const notes = [];
+  if (!window.isSecureContext || location.protocol !== "https:") {
+    notes.push("Push needs the HTTPS address (for example your Tailscale *.ts.net address); it does not work on http.");
+  }
+  if (isIos() && !isStandalone()) {
+    notes.push("On iPhone and iPad, add AI-COS to the Home Screen first (Share → Add to Home Screen), then open it from there and enable notifications. iOS 16.4 or later is needed.");
+  }
+  if (!config.public_key) notes.push("Push is not configured on the server yet (VAPID key missing).");
+  if (!supportedHere) notes.push("This browser does not support Web Push.");
+  const chosen = new Set(config.categories);
+  const toggles = config.categories.map((c) => {
+    const box = h("input", { type: "checkbox", checked: true, "aria-label": CATEGORY_LABELS[c] || c });
+    box.addEventListener("change", () => { if (box.checked) chosen.add(c); else chosen.delete(c); });
+    return h("label", { class: "check" }, box, " ", CATEGORY_LABELS[c] || c);
+  });
+  const canEnable = supportedHere && config.public_key && window.isSecureContext && !(isIos() && !isStandalone());
+  return section("Notifications",
+    notes.length ? h("ul", { class: "warn-text" }, notes.map((n) => h("li", {}, n))) : null,
+    h("p", { class: "muted" }, "Pushes carry a short message and a link; details stay in the app."),
+    h("div", { class: "checks" }, toggles),
+    h("div", { class: "actions" },
+      // Permission is asked only from this button (a user gesture, required on iOS).
+      button("Enable on this device", async () => {
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") { toast("Notifications were not allowed.", "bad"); return; }
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true, applicationServerKey: keyBytes(config.public_key),
+        });
+        const json = subscription.toJSON();
+        await api.post("/api/push/subscriptions", {
+          endpoint: json.endpoint, keys: json.keys, label: navigator.userAgent.slice(0, 80),
+          categories: [...chosen],
+        });
+        toast("Notifications enabled on this device.", "ok");
+        render();
+      }, "primary", { disabled: !canEnable }),
+      button("Send a test", async () => {
+        const result = await api.post("/api/push/test");
+        toast(result.configured ? `Sent to ${result.delivered} device(s).` : "Push is not configured on the server.",
+          result.delivered ? "ok" : "bad");
+      })),
+    subs.length ? h("div", { class: "rows" }, subs.map((s) => h("div", { class: "row" },
+      h("div", { class: "row-main" }, h("span", { class: "row-title" }, s.label || s.service),
+        h("span", { class: "row-sub" }, `${s.categories.map((c) => CATEGORY_LABELS[c] || c).join(", ")} · last delivered ${fmtRelative(s.last_success_at)}`)),
+      button("Remove", async () => { await api.post(`/api/push/subscriptions/${s.id}/revoke`); render(); }, "ghost"))))
+      : empty("No device receives notifications yet."));
 }
 
 export async function more() {

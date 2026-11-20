@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from apps.api.gateway import GatewayClient
 from apps.api.read_models import ReadModels
-from apps.api.routes import auth, founder, governance, health
+from apps.api.routes import auth, founder, governance, health, push
 from apps.api.security import ApiError, EdgeMiddleware, RateLimiter, error
 from apps.api.store import CommandStore
 from core.foundation.config import ApiSettings, DatabaseSettings, WebAuthnSettings
@@ -28,6 +28,7 @@ from core.identity.infrastructure.sql_identity import SqlIdentityStore
 from core.identity.infrastructure.webauthn_adapter import PyWebAuthnAdapter
 from core.memory_engine.application.use_cases import RecordMemory, ReviewMemory
 from core.memory_engine.infrastructure.sql_memory import SqlMemoryStore
+from core.notifications.infrastructure.sql_notifications import SqlSubscriptionStore
 
 _log = logging.getLogger(__name__)
 
@@ -133,6 +134,7 @@ def create_app(
     app.state.gateway = GatewayClient(gateway_http)
     app.state.record_memory = RecordMemory(memory)
     app.state.review_memory = ReviewMemory(memory)
+    app.state.push_subscriptions = SqlSubscriptionStore(engine)
 
     app.state.rate_limiter = RateLimiter()
     app.add_middleware(EdgeMiddleware, limiter=app.state.rate_limiter, allowed_origins=webauthn.origins)
@@ -140,6 +142,7 @@ def create_app(
     app.include_router(founder.router)
     app.include_router(founder.stream_router)
     app.include_router(governance.router)
+    app.include_router(push.router)
     if WEB_DIR.is_dir():
         app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

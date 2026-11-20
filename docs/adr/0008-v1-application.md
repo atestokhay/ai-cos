@@ -88,7 +88,7 @@ The gateway now always runs (no `agents` profile) and starts without a provider 
 ## Known limits
 
 - **No Runner, no code execution, no GitHub, no deploys, no publishing.** Engineering tasks can produce text (plans, reviews, specifications), not tested code. Completion criteria that need CI evidence (business-rules §8) cannot be met for code.
-- **Web Push is not implemented**; live updates need the PWA open. Notification categories and quiet hours do not exist.
+- ~~Web Push is not implemented~~ — implemented overnight (C below); quiet hours and the daily digest still do not exist.
 - **Shared internal secret** (ADR-0007) is unchanged for worker → gateway calls.
 - **Rate limits are per process.** Running more than one API process needs a shared store.
 - **Founder-session forwarding** means the gateway trusts any holder of a valid founder session token for read-only governance views; the API sees that cookie anyway.
@@ -115,3 +115,17 @@ doubles exist only inside the test suite.
 - Added start-up validation: the RP id is a bare host name; each origin is `scheme://host[:port]`, belongs to the RP id (equal or a subdomain), and uses https unless the host is `localhost`. A misconfigured API or gateway now fails at start instead of at the first passkey prompt.
 - `admin setup-code` also prints the address to open, since passkeys work only there.
 - Tests: registration and sign-in on a `*.ts.net`, a `localhost` and a subdomain origin; a localhost passkey fails on the new RP; the same key with a different origin is refused; misconfigurations fail. The software authenticator moved to `tests/softauthn.py`. No live device test (no Tailscale yet).
+
+### C. Web Push on the real event sources
+- **Library:** `http-ece 1.2.1` (MIT) for RFC 8291 encryption; VAPID (RFC 8292) is an ES256 JWT signed with `cryptography` (already present); delivery uses `httpx`. **Rejected:** `pywebpush 2.5.0` and `py-vapid 1.9.6` are MPL-2.0, which `scripts/check_licenses.py` treats as copyleft needing a founder decision, and `pywebpush` would add `aiohttp` and `requests`.
+- **Where the key lives:** `VAPID_PRIVATE_KEY` only in the gateway's environment (architecture §4.3). Without it push is off and everything else runs. `python -m apps.gateway.admin vapid-keys` generates one; the public key is derived and served by the gateway.
+- **Hooks (no invented sources):**
+  - approval — `RequestApproval` gained an optional `ApprovalNotifierPort`; it fires after the request is stored.
+  - blocked — `SubmitRecord` gained an optional `TaskNotifierPort`; it fires after a Blocked record moves the task to `blocked`, and when a ReviewResult escalates to `blocked` after two revision rounds.
+  - budget — the gateway's `BudgetAlertPort` adapter: `CheckBudget` calls it right after writing the `budget.threshold_80`/`_100` audit event, once per scope and period.
+  - health — `HealthWatch` runs the Phase 1 `CheckReadiness`/`SqlDatabaseProbe` every 5 s in the gateway and alerts on a change (down and recovered).
+  - completion — the same `TaskNotifierPort`, when a ReviewResult moves a task to `accepted`.
+- **Outbox:** approval, blocked, budget and completion are written to `notification` (migration 0043, `dedupe_key` unique) at the moment they happen and delivered by a 5-second gateway loop. A write failure is logged and never blocks the action. Health alerts bypass the table and use the last known subscriptions held in memory, because they must go out when the database is down.
+- **Subscriptions:** `push_subscription`, managed through the API, per-device categories. Endpoints must be a browser push service (FCM, Mozilla, Apple, Windows) — the gateway never calls a host the founder's browser did not get from its vendor. 404/410 revoke; five consecutive failures revoke; 429/5xx retry up to five times; notifications expire after 24 hours.
+- **PWA:** service worker `push` and `notificationclick` (opens the in-app route); Settings → Notifications asks permission only from a button, shows the iPhone "Add to Home Screen" requirement and stays disabled on iOS outside the installed app or on http.
+- **Verified:** encryption decrypted with the receiver's key, VAPID signature verified, status handling, each of the five sources firing against PostgreSQL, delivery to a scripted push service. **Not verified:** delivery through a real push service to a real browser (no HTTPS origin yet) — TODO once Tailscale is set up.

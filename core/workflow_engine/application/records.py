@@ -15,6 +15,7 @@ from core.foundation.ids import new_uuid7
 from core.workflow_engine.application.ports import (
     EvidenceStorePort,
     RecordStorePort,
+    TaskNotifierPort,
     TaskStorePort,
 )
 from core.workflow_engine.domain.entities import Evidence, Record, Task
@@ -77,10 +78,12 @@ class SubmitRecord:
         tasks: TaskStorePort,
         records: RecordStorePort,
         evidence: EvidenceStorePort,
+        notifier: TaskNotifierPort | None = None,
     ) -> None:
         self._tasks = tasks
         self._records = records
         self._evidence = evidence
+        self._notifier = notifier
 
     def execute(
         self,
@@ -130,6 +133,8 @@ class SubmitRecord:
             applied, TaskState.RUNNING, TaskState.BLOCKED
         ):
             raise ConcurrentTransitionError(f"task {task.id} is no longer running")
+        if self._notifier is not None:
+            self._notifier.task_blocked(task, applied.payload.get("reason", ""))
         return applied
 
     def _review_result(self, task: Task, record, payload: dict, sender: str) -> Record:
@@ -150,6 +155,12 @@ class SubmitRecord:
             applied, TaskState.IN_REVIEW, outcome.next_state, outcome.revision_round
         ):
             raise ConcurrentTransitionError(f"task {task.id} is no longer in review")
+        if self._notifier is not None:
+            if outcome.next_state is TaskState.ACCEPTED:
+                self._notifier.task_accepted(task)
+            elif outcome.next_state is TaskState.BLOCKED:
+                # Two revision rounds used up: the escalation is a blocked task.
+                self._notifier.task_blocked(task, "revision limit reached")
         if outcome.escalate:
             # TODO(orchestrator): write an Escalation record to the Orchestrator
             # (business-rules §4.3). That record type belongs to a later group.

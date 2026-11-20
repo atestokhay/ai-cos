@@ -15,6 +15,7 @@ dependencies = [
     "uvicorn==0.54.0",
     "uuid6==2024.1.12",
     "webauthn==3.0.1",
+    "http-ece==1.2.1",
 ]
 
 [dependency-groups]
@@ -51,7 +52,7 @@ layers = [
     "orchestrator",
     "agent_engine",
     "workflow_engine",
-    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications",
     "contracts | foundation",
 ]
 
@@ -257,3 +258,15 @@ name = "the API holds no gateway, governance or model code"
 type = "forbidden"
 source_modules = ["apps.api"]
 forbidden_modules = ["apps.gateway", "apps.worker", "core.governance", "core.model_router", "core.tool_registry"]
+
+[[tool.importlinter.contracts]]
+name = "notifications module layering"
+type = "layers"
+containers = ["core.notifications"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "notifications domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.notifications.domain", "core.notifications.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "http_ece", "cryptography"]

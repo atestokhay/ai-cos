@@ -179,6 +179,9 @@ services:
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?set in .env}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Web Push: `python -m apps.gateway.admin vapid-keys`; empty = push off.
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       # Must match the API: the gateway verifies approval passkeys itself.
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:8000}

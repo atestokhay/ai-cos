@@ -12,7 +12,8 @@
 | Phase 4 | Task queue, worker, Workflow Engine (ADR-0004, ADR-0006) | **Complete** |
 | Phase 5 | Agent Engine, Tool Registry (ADR-0007) | **Complete** |
 | V1 application | Orchestrator, identity (WebAuthn), founder API, gateway founder routes, Memory Engine, events/SSE, PWA (ADR-0008) | **Implemented**; not verified on real devices or a live provider |
-| Later | Runner, GitHub/CI evidence, releases, Web Push, Initiative and Evaluation engines, Git-backed policy | Not implemented |
+| Overnight 2026-11-21 | Web Push (5 categories), WebAuthn RP validation, DeepSeek tool format, scoped credentials, Runner protocol and sandbox (test-only), GitHub integration (mocked) | See ADR-0008 "Overnight" for what is verified |
+| Later | Runner on its own host in production, live GitHub App, releases, Initiative and Evaluation engines, Git-backed policy | Not implemented |
 
 ### Currently deployed components
 

@@ -76,3 +76,26 @@ class RegistrationFinish(BaseModel):
 
 class StepUpOnly(BaseModel):
     step_up: StepUpAssertion | None = None
+
+
+PushCategory = Literal["approval", "blocked", "budget", "health", "completion"]
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200)
+    auth: str = Field(min_length=10, max_length=100)
+
+
+class PushSubscriptionRequest(BaseModel):
+    """The browser's PushSubscription.toJSON(), plus the founder's choices."""
+
+    endpoint: str = Field(min_length=10, max_length=1000)
+    keys: PushKeys
+    label: str = Field(default="", max_length=80)
+    categories: list[PushCategory] = Field(
+        default_factory=lambda: ["approval", "blocked", "budget", "health", "completion"]
+    )
+
+
+class PushCategoriesUpdate(BaseModel):
+    categories: list[PushCategory]

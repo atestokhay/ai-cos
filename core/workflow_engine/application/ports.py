@@ -82,6 +82,14 @@ class AgentVersionResolverPort(Protocol):
         ...
 
 
+class TaskNotifierPort(Protocol):
+    """Told after a record has moved a task. Must not raise: a notification
+    never undoes or blocks the transition."""
+
+    def task_blocked(self, task: Task, reason: str) -> None: ...
+    def task_accepted(self, task: Task) -> None: ...
+
+
 class PausePort(Protocol):
     def pause_reason(self, task: Task) -> str | None:
         """Why the founder's pause holds this task back, or None."""
