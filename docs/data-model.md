@@ -446,3 +446,14 @@ Event --- AuditLog
 - Detailed Session and push subscription fields.
 - Whether Workspace is modeled as a separate entity or table, and its relationship to the Project entity and project scope.
 - Department seed records for the active departments, including Creative & Design.
+
+### Decisions taken in the implementation (V1)
+
+Recorded in the migrations and [ADR-0008](adr/0008-v1-application.md):
+- Keys are UUIDv7 (`core/foundation/ids.py`); `event.id` is a bigint identity for ordered streaming.
+- Workspace is not a separate table: a Workspace is a Project, and the active Workspace is a client-side selection checked against the project on every request.
+- A task links to one or more requirements (`task_requirement`); `task.kind` separates department work, the Orchestrator's analysis and founder questions.
+- The five active departments are seeded, each with one Manager and one Specialist agent; R&D is not seeded.
+- Verdict–Approval is one verdict per approval (`approval.verdict_id`).
+- Sessions store only a token hash and a scope (`full`, `recovery`); push subscriptions are not modelled.
+- Artifact storage metadata, Release and Schedule are not modelled yet.

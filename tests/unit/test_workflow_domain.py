@@ -30,7 +30,7 @@ ALLOWED = {
     S.ACCEPTED: set(),
     S.BLOCKED: {S.READY, S.CANCELLED},
     S.REVISION: {S.READY, S.CANCELLED},
-    S.FAILED: set(),
+    S.FAILED: {S.READY},
     S.CANCELLED: set(),
 }
 
@@ -177,7 +177,10 @@ class TestDecideReview:
 
 class TestRecordPayloads:
     def test_valid_payloads(self):
-        assert validate_payload(RecordKind.REPORT, {"summary": "done"}) == {"summary": "done"}
+        assert validate_payload(RecordKind.REPORT, {"summary": "done"}) == {
+            "summary": "done",
+            "deliverable": "",
+        }
         assert validate_payload(RecordKind.BLOCKED, {"reason": "no access"}) == {
             "reason": "no access"
         }
@@ -213,9 +216,18 @@ class TestRecordPayloads:
         with pytest.raises(ValueError):
             validate_payload(kind, {**base, "state": "accepted"})
 
-    @pytest.mark.parametrize(
-        "kind", [RecordKind.TASK_ASSIGNMENT, RecordKind.ESCALATION, RecordKind.PROPOSAL]
-    )
-    def test_kinds_of_later_groups_have_no_schema_yet(self, kind):
+    def test_proposal_has_no_schema_yet(self):
         with pytest.raises(ValueError, match="no payload schema"):
-            validate_payload(kind, {})
+            validate_payload(RecordKind.PROPOSAL, {})
+
+    def test_assignment_escalation_and_note_payloads(self):
+        assert validate_payload(
+            RecordKind.TASK_ASSIGNMENT,
+            {"assignee": "a", "plan_id": "p", "requirement_ids": ["r"]},
+        ) == {"assignee": "a", "plan_id": "p", "requirement_ids": ["r"]}
+        with pytest.raises(ValueError):
+            validate_payload(
+                RecordKind.TASK_ASSIGNMENT, {"assignee": "a", "plan_id": "p", "requirement_ids": []}
+            )
+        assert validate_payload(RecordKind.ESCALATION, {"reason": "x"}) == {"reason": "x"}
+        assert validate_payload(RecordKind.NOTE, {"text": "x"}) == {"text": "x"}

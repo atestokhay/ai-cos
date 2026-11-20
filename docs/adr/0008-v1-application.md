@@ -1,0 +1,100 @@
+# ADR-0008 — V1 application: Orchestrator, identity, founder API, memory and PWA
+
+- **Status:** Implemented. Verified against PostgreSQL 16 locally (unit, integration and a full founder flow with real WebAuthn signatures from a software authenticator). Not verified: the Docker Compose stack on PostgreSQL 18 (needs `sudo`), a real model provider, a real browser and real passkey hardware.
+- **Decided by:** Claude, under the founder's V1 brief ("choose the simplest safe solution; do not wait for routine approval")
+- **Date:** 2026-11-20
+- **Scope:** migrations 0033–0042; `core/identity`, `core/memory_engine`, `core/orchestrator`; founder and approval routes in the gateway; the founder API; the PWA (`apps/web`); worker wiring; compose changes.
+
+## Context
+
+After Phase 5 Group 4 the API served only health checks, nothing created work from a founder's goal, approvals could not be decided, budgets for task/project/department were not enforced, and there was no memory, identity or user interface. `docs/api-spec.md` left routes, schemas, the error format and SSE events as "design required"; this ADR records the designs chosen.
+
+## Decisions
+
+### 1. Packages and layers
+
+```
+orchestrator
+agent_engine
+workflow_engine
+health | model_router | governance | task_queue | tool_registry | identity | memory_engine
+contracts | foundation
+```
+
+Every new package has `domain → application → infrastructure` layering and a framework-free domain/application (import-linter: 32 contracts). The Orchestrator reaches models and approvals only through gateway ports; the API may not import gateway, governance, model-router or tool-registry code.
+
+### 2. Founder identity (`core/identity`, migration 0039)
+
+- WebAuthn passkeys (py_webauthn 3.0.1, BSD-3-Clause) with user verification required. Only credential id and public key are stored.
+- Sessions: 256-bit token in an `HttpOnly; Secure; SameSite=Strict` cookie, only its SHA-256 stored; 8-hour lifetime. Scope `full` or `recovery` (15 minutes, may only register/revoke passkeys).
+- CSRF: `X-CSRF-Token` = SHA-256 of a fixed prefix and the session token; the PWA keeps it in memory only. Every unsafe request must also carry an allowed `Origin`.
+- First enrolment and break-glass recovery: `python -m apps.api.admin setup-code` on the server console prints a one-time recovery-scope token. Offline recovery codes (10, single use, hashes stored) open the same kind of session. Registering a passkey in a recovery session upgrades it to a full session.
+- Step-up: the challenge is `SHA-256("aicos-step-up/v1" ‖ subject ‖ nonce)` and the row stores the subject. The verifier recomputes the subject from the action it is about to perform (`approval:<id>:<payload hash>`, `budget:<hash of scope, id, cap>`, `emergency:resume`, `passkey:add`, `passkey:revoke:<id>`, `recovery_codes:regenerate`); an assertion made for anything else is refused. Challenges are single-use and expire after 5 minutes.
+- The last passkey cannot be revoked. Fewer than two passkeys is shown as a warning, not blocked.
+
+### 3. Founder governance runs in the gateway, authenticated by the founder
+
+The gateway is the only holder of the governance role, so approvals, budget caps, the emergency stop, the audit log and verdicts are served by new gateway routes under `/founder/*`. The API holds **no gateway credential**: it forwards the founder's own session token (`X-Founder-Session`), which the gateway checks against the session table. Approve, budget cap and resume additionally require a passkey assertion that the gateway verifies itself, so a compromised API can read but cannot approve, raise a cap or resume. Stopping needs no step-up (business-rules §9.4).
+
+### 4. Plans are approved as L3 actions
+
+`approve_plan` is an L3 rule in the baseline policy. The worker asks the gateway (`/internal/approval`, internal secret) to open an approval whose payload is the canonical plan (`plan_approval_payload`: project, specification hash, brief, requirements with kinds and quotes, tasks, budget envelope). The worker can read and consume approvals but never decide one. Consumption checks the payload hash again and is single-use; on consumption the budget envelope becomes the project's budget cap (one decision covers brief, plan and spending cap, business-rules §7 step 8). Plan approvals expire after three days and are reopened with the same payload.
+
+### 5. The Orchestrator (`core/orchestrator`, runs in the worker)
+
+- Founder commands are rows in `command`; the worker claims them (`processed_at` as a claim marker, re-claimable after 5 minutes) and applies them. Task ids created by a command are derived from the command id (uuid5), so a re-processed command finds its task.
+- `new_project`/`amend_project` create an **analysis task** (`task.kind = 'analysis'`) owned by the Orchestrator agent; its job type is `plan_project`. The run asks the model for a JSON analysis (requirements with verbatim quotes, clarifications, brief, tasks, estimate), validates it (schema, keys, departments, dependency cycles, every task cites a requirement), and gives up to two corrections. A quote not found verbatim makes the requirement an `assumption`.
+- Blocking clarifications → the analysis task is `blocked`. The founder's answer is recorded by the API as a **new SpecVersion** (previous text verbatim plus the question and answer) and the task is released (`blocked → ready`, `task.dispatch_seq` + 1 so the next job gets a new idempotency key).
+- A plan → Report with the rendered plan as deliverable and its hash as evidence → task `in_review`. The founder's approval writes the analysis task's ReviewResult (sender `founder`); a rejection writes `changes_requested` with the founder's reason (sent as a note), which starts a revision round. Two rejected rounds escalate to `blocked`.
+- Applying a plan is one transaction: plan `applied`, tasks (`kind = 'work'`, ids derived from plan id and task key) with requirement links and dependencies, a TaskAssignment record Orchestrator → department Manager naming the department's Specialist as assignee, project `in_progress`.
+- Tasks become ready when their dependencies are accepted; finished work goes to a **review job** (`task_review`) of the department Manager (independent, higher tier). Accepted work is proposed as task-history memory. A project with every work task accepted or cancelled completes.
+- Questions are tasks of kind `question` answered by the Orchestrator; the founder accepts the answer.
+- Control commands (cancel, retry, note, accept, request changes, project pause/resume/cancel, department pause/resume) go through the task state machine. **New edge:** `failed → ready` on the founder's retry (`is_terminal` still treats `failed` as terminal for the runtime).
+
+Manager-level decomposition into subtasks is not implemented: each planned task goes to the department's specialist under its manager.
+
+### 6. Evidence for text work
+
+There is no Runner, so no CI or test evidence exists. A Report may carry a `deliverable` (≤ 20 000 characters); the runtime records its SHA-256 as `artifact` evidence (`source = agent_run`, `reference = run:<id>`) before the record. This is the evidence a manager's acceptance requires.
+
+### 7. Memory (`core/memory_engine`)
+
+PostgreSQL full-text search (`simple` configuration) over `memory_entry`. Retrieval returns approved entries in the company, the agent's department and the task's project, plus the agent's own unreviewed notes in that project; restricted entries are never retrieved. The API stores each SpecVersion as approved `project_specification` memory (superseding the previous one). Accepted work is stored as `proposed` task history; only the founder's review approves it. Company policy cannot be written through memory (it belongs in Git). Founder-written department knowledge is approved by authorship; a lesson must cite `evidence:`, `record:` or `task:`.
+
+### 8. Budgets
+
+`SqlRunScopeResolver` maps a run to its task, project and department, so model calls now reserve against all six scopes, and spend is summed through `cost_ledger.run_id → run → job → task`.
+
+### 9. Events and live updates
+
+`event` rows are written in the same transaction as task transitions, plan, project and command changes. The API streams them over SSE (`GET /api/events/stream`): one `data:` JSON message per event (`{id, type, subject, payload, created_at}`), `id:` set to the event id, resume through `Last-Event-ID`, 2-second polling of the table, session re-checked every 30 seconds. The PWA falls back to a 30-second refresh after three stream errors.
+
+### 10. Error format
+
+`{"error": <code>, "detail": <text>, "request_id": <id>}` with the status mapping in `core/contracts/errors.py`. Every response carries `X-Request-ID`.
+
+### 11. Edge security in the API
+
+Strict CSP (`default-src 'self'`, no inline script or style), `X-Frame-Options: DENY`, `no-store` on API responses, HSTS, and an in-process sliding-window rate limit per client and bucket (auth 20/min, writes 60/min, reads 600/min, streams 30/min).
+
+### 12. The PWA (`apps/web`)
+
+Static ES modules served by the API from the same origin; no build step and no third-party code. Screens: Today, Inbox, Approval detail, Projects (overview, spec with versions and diff, requirement ledger, tasks, evidence, cost, timeline), Task (records, evidence, runs with redacted step trace, actions), Command (new project with Markdown import and draft autosave, question, history), Company (departments with pause, read-only agent definitions), Budget & usage, Audit (chain integrity, log search, verdicts, policy and tools), Memory, System, Settings (passkeys, recovery codes, sessions). The emergency stop is in the top bar of every screen. A service worker caches the shell only; actions are never queued offline.
+
+### 13. Deployment
+
+The gateway now always runs (no `agents` profile) and starts without a provider key; model calls then fail with `503 provider_not_configured`. The worker stays opt-in (`--profile worker`) so that the integration tests do not race it, and defaults to `WORKER_EXECUTOR=agent`.
+
+## Known limits
+
+- **No Runner, no code execution, no GitHub, no deploys, no publishing.** Engineering tasks can produce text (plans, reviews, specifications), not tested code. Completion criteria that need CI evidence (business-rules §8) cannot be met for code.
+- **Web Push is not implemented**; live updates need the PWA open. Notification categories and quiet hours do not exist.
+- **Shared internal secret** (ADR-0007) is unchanged for worker → gateway calls.
+- **Rate limits are per process.** Running more than one API process needs a shared store.
+- **Founder-session forwarding** means the gateway trusts any holder of a valid founder session token for read-only governance views; the API sees that cookie anyway.
+- **No Release, Artifact storage, Schedule, Initiative Engine, Evaluation Engine, agent pause or agent version activation flow.** Department pause exists; per-agent pause does not.
+- **Priority control command** is not supported (no priority field).
+- **Attachments** on commands are not supported; Markdown import is.
+- **Budget reservations** are still not persisted (ADR-0005).
+- **Status questions** go to the Orchestrator model rather than being answered from records.
+- **Single API process, single founder** by design.

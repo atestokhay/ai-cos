@@ -4,7 +4,16 @@ from sqlalchemy import Engine
 
 from apps.gateway.adapters.deepseek import DeepSeekAdapter
 from apps.gateway.errors import install_error_handlers
-from apps.gateway.execution.pipeline import ExecutionPipeline, ExecutionPipelineConfig
+from collections.abc import Callable
+
+from apps.gateway.execution.founder import FounderGovernance
+from apps.gateway.execution.pipeline import (
+    ExecutionPipeline,
+    ExecutionPipelineConfig,
+    RunScopeResolver,
+)
+from apps.gateway.routes.approval import router as approval_router
+from apps.gateway.routes.founder import router as founder_router
 from apps.gateway.execution.tools import ToolDispatcher
 from apps.gateway.routes.model import router as model_router
 from apps.gateway.routes.tool import router as tool_router
@@ -21,7 +30,7 @@ except ImportError:  # pragma: no cover
 
 def create_app(
     internal_secret: str,
-    deepseek_api_key: str,
+    deepseek_api_key: str | None,
     deepseek_base_url: str,
     deepseek_timeout: float,
     registry: ModelRegistryPort,
@@ -30,6 +39,8 @@ def create_app(
     pipeline_config: ExecutionPipelineConfig | None = None,
     usage_store: UsageStorePort | None = None,
     docs_enabled: bool = False,
+    founder_factory: "Callable[[ExecutionPipeline], FounderGovernance] | None" = None,
+    run_scopes: RunScopeResolver | None = None,
 ) -> "FastAPI":
     app = FastAPI(
         title="AI-COS Gateway",
@@ -37,19 +48,22 @@ def create_app(
         redoc_url=None,
     )
 
-    adapter = DeepSeekAdapter(
-        api_key=deepseek_api_key,
-        base_url=deepseek_base_url,
-        timeout=deepseek_timeout,
-    )
+    adapters = {}
+    if deepseek_api_key:
+        adapters["deepseek"] = DeepSeekAdapter(
+            api_key=deepseek_api_key,
+            base_url=deepseek_base_url,
+            timeout=deepseek_timeout,
+        )
 
     track_usage = TrackUsage(usage_store) if usage_store is not None else None
 
     pipeline = ExecutionPipeline(
-        adapters={"deepseek": adapter},
+        adapters=adapters,
         governance=governance,
         config=pipeline_config,
         track_usage=track_usage,
+        run_scopes=run_scopes,
     )
 
     app.state.internal_secret = internal_secret
@@ -57,12 +71,21 @@ def create_app(
     app.state.pipeline = pipeline
 
     install_error_handlers(app)
+
+    @app.get("/health/live", include_in_schema=False)
+    def live() -> dict[str, str]:
+        return {"status": "ok"}
+
     app.include_router(model_router)
     if tool_dispatcher is not None:
         # The dispatcher carries its own GovernancePort; tool routes do not
         # exist without it.
         app.state.tool_dispatcher = tool_dispatcher
         app.include_router(tool_router)
+    if founder_factory is not None:
+        app.state.founder = founder_factory(pipeline)
+        app.include_router(founder_router)
+        app.include_router(approval_router)
     return app
 
 
@@ -120,6 +143,60 @@ def build_tool_dispatcher(app_engine: Engine, governance: GovernancePort) -> Too
     )
 
 
+def build_founder_governance(
+    app_engine: Engine, governance_engine: Engine, governance: GovernancePort, webauthn_settings
+) -> Callable[[ExecutionPipeline], FounderGovernance]:
+    """Founder governance on the governance identity; sessions and passkeys are
+    read with the app role."""
+    from core.governance.application.founder_actions import (
+        DecideApproval,
+        EmergencyControl,
+        SetBudgetCap,
+    )
+    from core.governance.infrastructure.sql_governance import (
+        SqlApprovalStore,
+        SqlAuditLog,
+        SqlBudgetStore,
+        SqlEmergencyStateStore,
+        SqlGovernanceReader,
+        SqlPolicyStore,
+        SqlSpendReader,
+    )
+    from core.identity.application.use_cases import Ceremonies, Sessions
+    from core.identity.infrastructure.sql_identity import SqlIdentityStore
+    from core.identity.infrastructure.webauthn_adapter import PyWebAuthnAdapter
+
+    approvals = SqlApprovalStore(governance_engine)
+    audit = SqlAuditLog(governance_engine)
+    budgets = SqlBudgetStore(governance_engine)
+    emergency = SqlEmergencyStateStore(governance_engine)
+    identity = SqlIdentityStore(app_engine)
+    webauthn = PyWebAuthnAdapter(
+        webauthn_settings.webauthn_rp_id,
+        webauthn_settings.webauthn_rp_name,
+        webauthn_settings.origins,
+    )
+
+    def factory(pipeline: ExecutionPipeline) -> FounderGovernance:
+        return FounderGovernance(
+            governance=governance,
+            approvals=approvals,
+            budgets=budgets,
+            spend=SqlSpendReader(app_engine),
+            emergency=emergency,
+            policy=SqlPolicyStore(governance_engine),
+            reader=SqlGovernanceReader(governance_engine),
+            sessions=Sessions(identity),
+            ceremonies=Ceremonies(identity, webauthn),
+            decide=DecideApproval(approvals, audit),
+            set_budget=SetBudgetCap(budgets, audit),
+            emergency_control=EmergencyControl(emergency, audit),
+            providers=pipeline,
+        )
+
+    return factory
+
+
 def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastAPI":
     """Build the gateway app wired to live database engines.
 
@@ -130,12 +207,17 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
     from core.model_router.infrastructure.sql_registry import SqlModelRegistry
     from core.model_router.infrastructure.sql_usage import SqlUsageStore
 
+    from core.foundation.config import WebAuthnSettings
+    from core.governance.infrastructure.sql_governance import SqlRunScopeResolver
+
     gw = GatewaySettings()
     governance = build_governance(app_engine, governance_engine)
 
     return create_app(
         internal_secret=gw.internal_secret.get_secret_value(),
-        deepseek_api_key=gw.deepseek_api_key.get_secret_value(),
+        deepseek_api_key=(
+            gw.deepseek_api_key.get_secret_value() if gw.deepseek_api_key else None
+        ),
         deepseek_base_url=gw.deepseek_base_url,
         deepseek_timeout=gw.deepseek_timeout_seconds,
         registry=SqlModelRegistry(app_engine),
@@ -148,4 +230,8 @@ def create_app_from_env(app_engine: Engine, governance_engine: Engine) -> "FastA
             price_table_version=gw.price_table_version,
         ),
         docs_enabled=False,
+        founder_factory=build_founder_governance(
+            app_engine, governance_engine, governance, WebAuthnSettings()
+        ),
+        run_scopes=SqlRunScopeResolver(app_engine),
     )

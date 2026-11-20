@@ -14,6 +14,7 @@ dependencies = [
     "sqlalchemy==2.1.6",
     "uvicorn==0.54.0",
     "uuid6==2024.1.12",
+    "webauthn==3.0.1",
 ]
 
 [dependency-groups]
@@ -47,9 +48,10 @@ type = "layers"
 containers = ["core"]
 exhaustive = true
 layers = [
+    "orchestrator",
     "agent_engine",
     "workflow_engine",
-    "health | model_router | governance | task_queue | tool_registry",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine",
     "contracts | foundation",
 ]
 
@@ -207,3 +209,51 @@ forbidden_modules = [
     "core.tool_registry",
     "apps",
 ]
+
+[[tool.importlinter.contracts]]
+name = "identity module layering"
+type = "layers"
+containers = ["core.identity"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "identity domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.identity.domain", "core.identity.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "webauthn"]
+
+[[tool.importlinter.contracts]]
+name = "memory_engine module layering"
+type = "layers"
+containers = ["core.memory_engine"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "memory_engine domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.memory_engine.domain", "core.memory_engine.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator module layering"
+type = "layers"
+containers = ["core.orchestrator"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.orchestrator.domain", "core.orchestrator.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator reaches models, tools and approvals only through the gateway port"
+type = "forbidden"
+source_modules = ["core.orchestrator"]
+forbidden_modules = ["core.governance", "core.model_router", "core.tool_registry", "apps"]
+
+[[tool.importlinter.contracts]]
+name = "the API holds no gateway, governance or model code"
+type = "forbidden"
+source_modules = ["apps.api"]
+forbidden_modules = ["apps.gateway", "apps.worker", "core.governance", "core.model_router", "core.tool_registry"]

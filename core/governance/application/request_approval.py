@@ -56,6 +56,10 @@ class RequestApproval:
             risk_summary=_risk_summarizer.summarize(ctx, payload),
             status=ApprovalStatus.PENDING,
             expiry=now + timedelta(minutes=expiry_minutes),
+            payload=payload,
+            tool=ctx.tool,
+            requested_by=ctx.actor_id,
+            created_at=now,
         )
         self._store.create_request(request)
         return request

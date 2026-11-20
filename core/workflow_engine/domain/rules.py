@@ -11,23 +11,36 @@ from core.workflow_engine.domain.exceptions import (
     MissingEvidenceError,
     WorkflowError,
 )
+from core.workflow_engine.domain.entities import TaskKind
 from core.workflow_engine.domain.states import TaskState
 
 # business-rules §6.1: revision returns to ready for at most two rounds.
 MAX_REVISION_ROUNDS = 2
 
-# Type of the job that runs a task.
+# Job types. A task's own job does its work; a review job runs its reviewer.
 TASK_JOB_TYPE = "task_run"
+PLAN_JOB_TYPE = "plan_project"
+REVIEW_JOB_TYPE = "task_review"
 
 # Sender of records the runtime writes itself.
 RUNTIME_SENDER = "workflow_engine"
 
 
-def job_idempotency_key(task_id: uuid.UUID, revision_round: int) -> str:
-    """One job per task and revision round. The round is part of the key: a
-    task sent back for revision needs a new job, which the task id alone
-    would deduplicate away."""
-    return f"task:{task_id}:round:{revision_round}"
+def job_idempotency_key(task_id: uuid.UUID, revision_round: int, dispatch_seq: int = 0) -> str:
+    """One job per task, revision round and release. The round is part of the
+    key: a task sent back for revision needs a new job, which the task id alone
+    would deduplicate away. A blocked task released back to ready bumps
+    dispatch_seq for the same reason."""
+    base = f"task:{task_id}:round:{revision_round}"
+    return base if dispatch_seq == 0 else f"{base}:seq:{dispatch_seq}"
+
+
+def review_idempotency_key(task_id: uuid.UUID, revision_round: int, dispatch_seq: int = 0) -> str:
+    return "review:" + job_idempotency_key(task_id, revision_round, dispatch_seq)
+
+
+def job_type_for(kind: "TaskKind") -> str:
+    return PLAN_JOB_TYPE if kind is TaskKind.ANALYSIS else TASK_JOB_TYPE
 
 
 def task_state_for_job(job_state: JobState) -> TaskState | None:

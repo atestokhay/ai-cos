@@ -30,6 +30,11 @@ class TaskStorePort(Protocol):
         """Ids of the tasks this task depends on that are not accepted."""
         ...
 
+    def release(self, task_id: uuid.UUID, expected: TaskState) -> bool:
+        """blocked or failed → ready, bumping dispatch_seq so the next job is
+        a new one. False if the task was no longer in the expected state."""
+        ...
+
 
 class DependencyStorePort(Protocol):
     def add(self, task_id: uuid.UUID, depends_on_task_id: uuid.UUID) -> None: ...
@@ -74,6 +79,12 @@ class EvidenceStorePort(Protocol):
 class AgentVersionResolverPort(Protocol):
     def active_version_for(self, agent_id: uuid.UUID) -> uuid.UUID | None:
         """Id of the agent's active version, or None if it has none."""
+        ...
+
+
+class PausePort(Protocol):
+    def pause_reason(self, task: Task) -> str | None:
+        """Why the founder's pause holds this task back, or None."""
         ...
 
 

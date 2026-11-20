@@ -39,7 +39,8 @@ _TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.BLOCKED: frozenset({TaskState.READY, TaskState.CANCELLED}),
     # revision returns to the ready flow; the two-round limit is in review.py
     TaskState.REVISION: frozenset({TaskState.READY, TaskState.CANCELLED}),
-    TaskState.FAILED: frozenset(),
+    # The founder's retry (api-spec §3.4) releases a failed task with a new job.
+    TaskState.FAILED: frozenset({TaskState.READY}),
     TaskState.CANCELLED: frozenset(),
 }
 
@@ -51,4 +52,6 @@ def task_transition(current: TaskState, requested: TaskState) -> TaskState:
 
 
 def is_terminal(state: TaskState) -> bool:
-    return not _TRANSITIONS[state]
+    """The runtime moves the task no further. A failed task leaves this state
+    only by an explicit founder retry."""
+    return state is TaskState.FAILED or not _TRANSITIONS[state]

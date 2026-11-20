@@ -7,7 +7,8 @@ import time
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
-from typing import Iterator
+import uuid
+from typing import Iterator, Protocol
 
 import httpx
 
@@ -18,6 +19,7 @@ from apps.gateway.adapters.base import (
     ProviderAuthError,
     ProviderClientError,
     ProviderError,
+    ProviderNotConfiguredError,
     ProviderTransientError,
     ProviderValidationError,
 )
@@ -123,6 +125,10 @@ class ExecutionPipelineConfig:
     price_table_version: str = "v1"
 
 
+class RunScopeResolver(Protocol):
+    def scopes_for_run(self, run_id: uuid.UUID) -> dict[BudgetScope, str]: ...
+
+
 class ExecutionPipeline:
     """Orchestrate: governance admission → select adapter → execute → retry
     (transient/429/5xx only) → circuit breaker → record usage. 400/401/403
@@ -139,6 +145,7 @@ class ExecutionPipeline:
         governance: GovernancePort,
         config: ExecutionPipelineConfig | None = None,
         track_usage: TrackUsage | None = None,
+        run_scopes: RunScopeResolver | None = None,
     ) -> None:
         if governance is None:
             raise ValueError("ExecutionPipeline requires a GovernancePort")
@@ -149,6 +156,7 @@ class ExecutionPipeline:
         self._price_table_version = cfg.price_table_version
         self._track_usage = track_usage
         self._governance = governance
+        self._run_scopes = run_scopes
         self._circuit_breakers: dict[str, CircuitBreaker] = {
             provider: CircuitBreaker(
                 cfg.circuit_breaker_failure_threshold,
@@ -162,7 +170,7 @@ class ExecutionPipeline:
     ) -> tuple[BaseProviderAdapter, CircuitBreaker]:
         adapter = self._adapters.get(spec.provider)
         if adapter is None:
-            raise ValueError(f"no adapter registered for provider '{spec.provider}'")
+            raise ProviderNotConfiguredError(spec.provider)
         cb = self._circuit_breakers[spec.provider]
         return adapter, cb
 
@@ -217,13 +225,14 @@ class ExecutionPipeline:
         }
         if request.run_id is not None:
             scope_ids[BudgetScope.RUN] = str(request.run_id)
+            if self._run_scopes is not None:
+                # Task, project and department of the run's task.
+                scope_ids.update(self._run_scopes.scopes_for_run(request.run_id))
         else:
             _log.info(
                 "budget.scope_skipped scope=run reason=no_run_id model_id=%s",
                 request.model_id,
             )
-        # TODO(orchestrator): task, project and department scope ids. The
-        # request carries none until the Project and Department schema exists.
         budget = self._governance.check_budget(
             BudgetCheckRequest(
                 worst_case_cost=worst_case_cost(spec, request.max_tokens),
@@ -232,6 +241,13 @@ class ExecutionPipeline:
         )
         if not budget.allowed:
             raise BudgetExceededError(budget.reason)
+
+    def provider_status(self) -> list[dict[str, str]]:
+        """Configured providers and their circuit state; never a credential."""
+        return [
+            {"provider": name, "circuit": cb.state.value}
+            for name, cb in sorted(self._circuit_breakers.items())
+        ]
 
     def execute(self, request: ModelCallRequest, spec: ModelSpec) -> ModelCallResponse:
         # Governance admission: runs once, outside the retry loop.

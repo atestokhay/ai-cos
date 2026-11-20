@@ -13,9 +13,13 @@ from apps.gateway.adapters.base import (
     GovernanceDeniedError,
     ProviderAuthError,
     ProviderClientError,
+    ProviderNotConfiguredError,
     ProviderTransientError,
     ProviderValidationError,
 )
+from apps.gateway.execution.founder import FounderUnauthorizedError
+from core.governance.application.consume_approval import ApprovalConsumeError
+from core.governance.application.founder_actions import FounderActionError
 from core.tool_registry.domain.tools import ToolArgumentError
 
 
@@ -51,6 +55,22 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProviderTransientError)
     def _transient(request: Request, exc: ProviderTransientError) -> JSONResponse:
         return _response(503, "provider_unavailable", type(exc).__name__)
+
+    @app.exception_handler(ProviderNotConfiguredError)
+    def _not_configured(request: Request, exc: ProviderNotConfiguredError) -> JSONResponse:
+        return _response(503, "provider_not_configured", f"provider '{exc}' has no credential")
+
+    @app.exception_handler(FounderUnauthorizedError)
+    def _founder(request: Request, exc: FounderUnauthorizedError) -> JSONResponse:
+        return _response(401, "unauthenticated", str(exc))
+
+    @app.exception_handler(FounderActionError)
+    def _founder_action(request: Request, exc: FounderActionError) -> JSONResponse:
+        return _response(409, "action_rejected", str(exc))
+
+    @app.exception_handler(ApprovalConsumeError)
+    def _consume(request: Request, exc: ApprovalConsumeError) -> JSONResponse:
+        return _response(409, "approval_not_consumable", str(exc))
 
     @app.exception_handler(CircuitBreakerOpenError)
     def _circuit(request: Request, exc: CircuitBreakerOpenError) -> JSONResponse:

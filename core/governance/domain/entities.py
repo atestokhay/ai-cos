@@ -44,6 +44,11 @@ class ApprovalRequest:
     expiry: datetime
     consumed_time: datetime | None = None
     passkey_assertion_reference: str | None = None
+    # The canonical payload being approved and who asked (migration 0033).
+    payload: dict | None = None
+    tool: str | None = None
+    requested_by: str | None = None
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -352,37 +352,28 @@ def test_charge_for_an_unknown_run_is_kept_without_a_run(app_engine: Engine) -> 
     assert Decimal(str(rows[0].cost_usd)) == Decimal("0.5")
 
 
-# --- scopes that cannot be attributed yet -----------------------------------
+# --- task, project and department scopes ---------------------------------------
 
 
 @pytest.mark.parametrize(
     "scope", [BudgetScope.TASK, BudgetScope.PROJECT, BudgetScope.DEPARTMENT]
 )
-def test_task_project_department_spend_is_not_attributable(
+def test_task_project_department_spend_is_attributed_and_enforced(
     app_engine: Engine,
     governance_engine: Engine,
     scope: BudgetScope,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """cost_ledger carries only run_id, so these scopes have no spend figure.
-    A cap on them is not enforced; that is recorded in the audit log and logged."""
+    """Spend reaches these scopes through run → job → task; a cap on them is
+    enforced like any other."""
     now = datetime.now(timezone.utc)
     scope_id = f"test-{uuid.uuid4()}"
-    assert SqlSpendReader(app_engine).spent(scope, scope_id, now) is None
+    assert SqlSpendReader(app_engine).spent(scope, scope_id, now) == Decimal("0")
 
-    check, alerts = _check_budget(app_engine, governance_engine, {(scope, scope_id): "0"}, now)
-    with caplog.at_level("WARNING"):
-        verdict = check.execute(_reserve("5", scope, scope_id))
+    check, _ = _check_budget(app_engine, governance_engine, {(scope, scope_id): "1"}, now)
+    verdict = check.execute(_reserve("5", scope, scope_id))
 
-        check.execute(_reserve("5", scope, scope_id))
-
-    assert verdict.allowed is True
-    assert alerts.sent == []
-    # durable trace that this cap is not enforced, written once
-    assert _audit_events(governance_engine, f"budget:{scope.value}:{scope_id}") == [
-        "budget.scope_not_enforced"
-    ]
-    assert f"budget.scope_skipped scope={scope.value}" in caplog.text
+    assert verdict.allowed is False
+    assert verdict.scope is scope and verdict.scope_id == scope_id
 
 
 # --- budget store, policy, wired service ------------------------------------

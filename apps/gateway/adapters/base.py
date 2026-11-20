@@ -36,6 +36,10 @@ class ProviderClientError(ProviderError):
     """Other 4xx — not retried."""
 
 
+class ProviderNotConfiguredError(ProviderError):
+    """No adapter (or no credential) is configured for the model's provider."""
+
+
 class CircuitBreakerOpenError(ProviderError):
     """Request rejected because the circuit breaker is open."""
 

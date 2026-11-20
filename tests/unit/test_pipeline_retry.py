@@ -8,6 +8,7 @@ import pytest
 
 from apps.gateway.adapters.base import (
     CircuitBreakerOpenError,
+    ProviderNotConfiguredError,
     ProviderAuthError,
     ProviderRateLimitError,
     ProviderServerError,
@@ -157,7 +158,7 @@ class TestRetryBehavior:
     def test_unknown_provider_raises(self) -> None:
         adapter = MagicMock()
         p = ExecutionPipeline(adapters={"other": adapter}, governance=AllowAllGovernance())
-        with pytest.raises(ValueError, match="no adapter registered"):
+        with pytest.raises(ProviderNotConfiguredError, match="missing"):
             p.execute(_request(), _spec(provider="missing"))
 
 

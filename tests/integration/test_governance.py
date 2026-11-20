@@ -148,14 +148,14 @@ class TestRoleProvisioning:
             ("approval", "UPDATE", True),
             ("approval", "DELETE", False),
             # budget — read-only
-            ("budget", "INSERT", False),
+            ("budget", "INSERT", True),  # founder caps (0033)
             ("budget", "SELECT", True),
-            ("budget", "UPDATE", False),
+            ("budget", "UPDATE", True),
             ("budget", "DELETE", False),
             # emergency_state — read-only
-            ("emergency_state", "INSERT", False),
+            ("emergency_state", "INSERT", True),  # stop/resume (0033)
             ("emergency_state", "SELECT", True),
-            ("emergency_state", "UPDATE", False),
+            ("emergency_state", "UPDATE", True),
             ("emergency_state", "DELETE", False),
             # audit_log — append-only
             ("audit_log", "INSERT", True),

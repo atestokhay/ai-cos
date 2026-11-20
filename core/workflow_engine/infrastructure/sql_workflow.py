@@ -12,12 +12,13 @@ from collections.abc import Sequence
 from sqlalchemy import Connection, Engine, bindparam, text
 
 from core.contracts.records import RecordKind, RecordStatus
-from core.workflow_engine.domain.entities import Evidence, Record, Task
+from core.workflow_engine.domain.entities import Evidence, Record, Task, TaskKind
 from core.workflow_engine.domain.states import TaskState
 
 _TASK_COLUMNS = (
     "id, project_id, department, state, acceptance_criteria, revision_round, "
-    "owner_agent_id, deadline, budget_envelope, parent_task_id"
+    "owner_agent_id, deadline, budget_envelope, parent_task_id, title, kind, "
+    "dispatch_seq, plan_id"
 )
 
 
@@ -39,6 +40,18 @@ def _task(row) -> Task:
         deadline=row.deadline,
         budget_envelope=row.budget_envelope,
         parent_task_id=_as_uuid(row.parent_task_id),
+        title=row.title,
+        kind=TaskKind(row.kind),
+        dispatch_seq=row.dispatch_seq,
+        plan_id=_as_uuid(row.plan_id),
+    )
+
+
+def emit_event(conn: Connection, type_: str, subject: str, payload: dict) -> None:
+    """Append to the event feed in the caller's transaction (data-model §4)."""
+    conn.execute(
+        text("INSERT INTO event (type, subject, payload) VALUES (:t, :s, CAST(:p AS jsonb))"),
+        {"t": type_, "s": subject, "p": json.dumps(payload, default=str)},
     )
 
 
@@ -48,14 +61,17 @@ def _transition(
     expected: TaskState,
     new: TaskState,
     revision_round: int | None,
+    bump_dispatch: bool = False,
 ) -> bool:
-    result = conn.execute(
+    row = conn.execute(
         text(
             """
             UPDATE task
             SET state = :new,
-                revision_round = COALESCE(CAST(:revision_round AS integer), revision_round)
+                revision_round = COALESCE(CAST(:revision_round AS integer), revision_round),
+                dispatch_seq = dispatch_seq + CASE WHEN :bump THEN 1 ELSE 0 END
             WHERE id = :id AND state = :expected
+            RETURNING project_id, kind, department, title
             """
         ),
         {
@@ -63,9 +79,26 @@ def _transition(
             "expected": expected.value,
             "new": new.value,
             "revision_round": revision_round,
+            "bump": bump_dispatch,
+        },
+    ).one_or_none()
+    if row is None:
+        return False
+    # Same transaction as the state change.
+    emit_event(
+        conn,
+        "task.state_changed",
+        f"task:{task_id}",
+        {
+            "from": expected.value,
+            "to": new.value,
+            "project_id": row.project_id,
+            "kind": row.kind,
+            "department": row.department,
+            "title": row.title,
         },
     )
-    return result.rowcount == 1
+    return True
 
 
 class SqlTaskStore:
@@ -98,6 +131,10 @@ class SqlTaskStore:
     ) -> bool:
         with self._engine.begin() as conn:
             return _transition(conn, task_id, expected, new, revision_round)
+
+    def release(self, task_id: uuid.UUID, expected: TaskState) -> bool:
+        with self._engine.begin() as conn:
+            return _transition(conn, task_id, expected, TaskState.READY, None, bump_dispatch=True)
 
     def unaccepted_dependencies(self, task_id: uuid.UUID) -> list[uuid.UUID]:
         with self._engine.connect() as conn:

@@ -8,19 +8,24 @@
 |---|---|---|
 | Phase 1 | Modular monolith skeleton, PostgreSQL roles, health endpoints, Alembic, acceptance test | **Complete** |
 | Phase 2 | Model Router, Gateway, DeepSeek adapter, circuit breaker, Cost Ledger | **Complete** |
-| Phase 3 | Governance Engine — policy evaluation, approval lifecycle, EmergencyState, AuditLog, Budget | **Complete** (deferred items noted in §13) |
-| Phase 4+ | Worker, job queue, Step/Run tables, Workflow Engine | Planned |
-| Phase 5+ | Agent Engine, Orchestrator | Planned |
-| Phase 6+ | Web UI (PWA), WebAuthn, Git-backed policy storage | Planned |
+| Phase 3 | Governance Engine — policy evaluation, approval lifecycle, EmergencyState, AuditLog, Budget | **Complete** |
+| Phase 4 | Task queue, worker, Workflow Engine (ADR-0004, ADR-0006) | **Complete** |
+| Phase 5 | Agent Engine, Tool Registry (ADR-0007) | **Complete** |
+| V1 application | Orchestrator, identity (WebAuthn), founder API, gateway founder routes, Memory Engine, events/SSE, PWA (ADR-0008) | **Implemented**; not verified on real devices or a live provider |
+| Later | Runner, GitHub/CI evidence, releases, Web Push, Initiative and Evaluation engines, Git-backed policy | Not implemented |
 
 ### Currently deployed components
 
 ```
-apps/api      — health endpoints only
-apps/gateway  — model execution + governance admission
+apps/api      — founder API (passkeys, commands, read models, SSE, governance proxy) and the PWA
+apps/web      — static PWA served by apps/api
+apps/gateway  — governance, model routing, tools, founder governance routes, approval requests
+apps/worker   — job queue worker running the Orchestrator, analyses, agent and review runs
 ```
 
-All other deployable components listed in §3.2 (`apps/worker`, `apps/runner`, `apps/web`) are planned, not implemented.
+`apps/runner` (§3.2, §4.2) is not implemented: no generated code is executed anywhere. Logical packages from §3.2 that exist: `core/orchestrator`, `core/workflow_engine`, `core/agent_engine`, `core/model_router`, `core/governance`, `core/memory_engine`, `core/contracts`, plus `core/identity`, `core/task_queue`, `core/tool_registry`. Not present: `core/initiative_engine`, `core/projects` (its responsibilities are in `core/orchestrator`), `core/event_system` (events are written by each store; SSE is in the API), `core/evaluation_engine`.
+
+The database roles are `migrator`, `app`, `worker` and `governance`; the `reporting` role in §4.1 is not created.
 
 ### Current ASCII architecture
 

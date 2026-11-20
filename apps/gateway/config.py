@@ -12,7 +12,9 @@ class GatewaySettings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    deepseek_api_key: SecretStr = Field(min_length=1)
+    # Optional: without it the gateway still serves governance, approvals and
+    # tools, and model calls fail with provider_not_configured.
+    deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = Field(default="https://api.deepseek.com")
     deepseek_timeout_seconds: float = Field(default=120.0, gt=0)
 

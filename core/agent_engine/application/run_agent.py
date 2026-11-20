@@ -13,12 +13,14 @@ from core.agent_engine.domain.exceptions import (
     GatewayDeniedError,
     StepLimitExceededError,
 )
-from core.agent_engine.domain.output import ALLOWED_OUTPUT_KINDS, parse_output
+from core.agent_engine.domain.output import RunMode, allowed_kinds, parse_output
 from core.contracts.model_router import ModelCallRequest
-from core.contracts.records import RecordKind
+from core.contracts.records import EvidenceKind, RecordKind
+from core.memory_engine.application.use_cases import RetrieveContext
+from core.memory_engine.domain.entities import RetrievalScope
 from core.task_queue.domain.steps import StepOutcome
 from core.workflow_engine.application.ports import RecordStorePort, TaskStorePort
-from core.workflow_engine.application.records import SubmitRecord
+from core.workflow_engine.application.records import RecordEvidence, SubmitRecord
 from core.workflow_engine.domain.exceptions import TaskNotFoundError
 
 _log = logging.getLogger(__name__)
@@ -64,6 +66,8 @@ class RunAgent:
         gateway: GatewayPort,
         submit_record: SubmitRecord,
         max_steps: int = MAX_STEPS_PER_RUN,
+        memory: RetrieveContext | None = None,
+        record_evidence: RecordEvidence | None = None,
     ) -> None:
         self._agents = agents
         self._tasks = tasks
@@ -71,6 +75,8 @@ class RunAgent:
         self._gateway = gateway
         self._submit_record = submit_record
         self._max_steps = max_steps
+        self._memory = memory
+        self._record_evidence = record_evidence
 
     def execute(
         self,
@@ -81,6 +87,7 @@ class RunAgent:
         worker_id: uuid.UUID,
         agent_version_id: uuid.UUID,
         run_step: StepRunner,
+        mode: RunMode = RunMode.AUTHORING,
     ) -> RecordKind:
         version = self._agents.get_version(agent_version_id)
         if version is None:
@@ -93,13 +100,19 @@ class RunAgent:
         # its lease before the job was closed. The record changes the task's
         # history, so replaying would rebuild a different context and call the
         # model again; the work is already done, so stop here instead.
-        for kind in ALLOWED_OUTPUT_KINDS:
+        for kind in allowed_kinds(mode):
             if self._records.exists_for_job(job_id, kind):
                 _log.info("agent.record_already_written job_id=%s kind=%s", job_id, kind.value)
                 return kind
 
         tools = self._gateway.effective_tools(version.id)
-        messages = build_context(version, task, self._records.list_for_task(task_id))
+        messages = build_context(
+            version,
+            task,
+            self._records.list_for_task(task_id),
+            memory=self._memory_for(version, task),
+            mode=mode,
+        )
 
         sequence = 0
         while True:
@@ -144,11 +157,34 @@ class RunAgent:
                 )
 
         # Model output is data: it becomes a record only if it validates.
-        kind, payload = parse_output(response.get("content") or "")
+        kind, payload = parse_output(response.get("content") or "", mode)
+        deliverable = payload.get("deliverable") if kind is RecordKind.REPORT else None
+        if deliverable and self._record_evidence is not None:
+            # Written before the record: a crash in between leaves a duplicate
+            # evidence row on replay, never a Report without its evidence.
+            self._record_evidence.execute(
+                task_id,
+                EvidenceKind.ARTIFACT,
+                source="agent_run",
+                reference=f"run:{run_id}",
+                content_hash=hashlib.sha256(deliverable.encode()).hexdigest(),
+            )
         self._submit_record.execute(
             task_id, kind, payload, sender=str(version.agent_id), run_id=run_id
         )
         return kind
+
+    def _memory_for(self, version, task):
+        if self._memory is None:
+            return []
+        agent = self._agents.get_agent(version.agent_id)
+        who = RetrievalScope(
+            agent_id=str(version.agent_id),
+            department=agent.department if agent else task.department,
+            project_id=None if task.project_id is None else str(task.project_id),
+        )
+        query = f"{task.title} {task.acceptance_criteria}"
+        return self._memory.execute(query, who)
 
     def _model_step(
         self, run_step: StepRunner, sequence: int, request: ModelCallRequest

@@ -195,14 +195,11 @@ def test_worker_can_select_task(worker_conn: Connection) -> None:
     worker_conn.execute(text("SELECT id FROM task LIMIT 1"))
 
 
-def test_worker_cannot_insert_task(worker_conn: Connection) -> None:
+def test_worker_cannot_delete_a_task(worker_conn: Connection) -> None:
+    # The worker creates tasks for the Orchestrator (migration 0042) but can
+    # never remove one.
     with pytest.raises(DBAPIError) as exc_info:
-        worker_conn.execute(
-            text(
-                "INSERT INTO task (id, department, state, acceptance_criteria, created_at) "
-                "VALUES ('00000000-0000-7000-8000-000000000001', 'eng', 'proposed', '', now())"
-            )
-        )
+        worker_conn.execute(text("DELETE FROM task"))
     assert exc_info.value.orig.sqlstate == INSUFFICIENT_PRIVILEGE
 
 
@@ -296,7 +293,7 @@ def test_app_can_insert_and_select_task_and_job(app_conn: Connection) -> None:
         # run is readable by app since 0032 (gateway resolves run -> task)
         "UPDATE run SET state = 'succeeded'",
         "SELECT * FROM step",
-        "SELECT * FROM worker",
+        "UPDATE worker SET state = 'dead'",
         "SELECT fn_worker_check_emergency()",
     ],
 )

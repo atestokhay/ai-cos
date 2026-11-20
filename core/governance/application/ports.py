@@ -12,6 +12,7 @@ from core.contracts.governance import (
     BudgetVerdict,
     PermissionLevel,
     GovernanceVerdict,
+    EmergencyLevel,
     EmergencyStateDTO,
 )
 from core.governance.domain.entities import (
@@ -31,6 +32,10 @@ class ApprovalStorePort(Protocol):
     def consume(self, request_id: uuid.UUID, consumed_time: datetime) -> None: ...
     def reject(self, request_id: uuid.UUID) -> None: ...
     def expire_before(self, cutoff: datetime) -> int: ...
+    def approve(self, request_id: uuid.UUID, assertion_reference: str, now: datetime) -> bool: ...
+    def list_requests(
+        self, statuses: list[str] | None = None, limit: int = 100
+    ) -> list[ApprovalRequest]: ...
 
 
 class VerdictStorePort(Protocol):
@@ -48,6 +53,17 @@ class EmergencyStatePort(Protocol):
 
 class BudgetPort(Protocol):
     def get(self, scope: BudgetScope, scope_id: str) -> Budget | None: ...
+
+
+class BudgetWriterPort(Protocol):
+    def set(self, scope: BudgetScope, scope_id: str, cap: Decimal, set_by: str) -> Budget: ...
+    def list(self) -> list[Budget]: ...
+
+
+class EmergencyControlPort(Protocol):
+    def current(self) -> EmergencyState | None: ...
+    def activate(self, level: EmergencyLevel, scope: str, who: str, reason: str) -> EmergencyState: ...
+    def deactivate(self, cleared_by: str) -> None: ...
 
 
 class SpendPort(Protocol):

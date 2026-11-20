@@ -52,7 +52,7 @@ class SyncTasksWithJobs:
         if task.state not in (TaskState.READY, TaskState.RUNNING):
             return False
         job_state = self._jobs.state_by_idempotency_key(
-            job_idempotency_key(task.id, task.revision_round)
+            job_idempotency_key(task.id, task.revision_round, task.dispatch_seq)
         )
         target = None if job_state is None else task_state_for_job(job_state)
         if target is None:

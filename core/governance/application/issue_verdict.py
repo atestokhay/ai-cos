@@ -25,4 +25,5 @@ class IssueVerdict:
                 verdict.decision == Decision.ALLOW
                 and verdict.permission_level == PermissionLevel.L3
             ),
+            verdict_id=verdict.id,
         )

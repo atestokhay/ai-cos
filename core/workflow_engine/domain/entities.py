@@ -1,10 +1,21 @@
 import uuid
 from dataclasses import dataclass
+from enum import StrEnum
 from datetime import datetime
 from decimal import Decimal
 
 from core.contracts.records import EvidenceKind, RecordKind, RecordStatus
 from core.workflow_engine.domain.states import TaskState
+
+
+class TaskKind(StrEnum):
+    # Department work, done by a specialist and reviewed by its manager.
+    WORK = "work"
+    # The Orchestrator's own analysis of a specification into a plan; its
+    # review is the founder's plan approval.
+    ANALYSIS = "analysis"
+    # A one-off founder question to the Orchestrator; the founder reviews it.
+    QUESTION = "question"
 
 
 @dataclass(frozen=True)
@@ -22,6 +33,11 @@ class Task:
     parent_task_id: uuid.UUID | None = None
     deadline: datetime | None = None
     budget_envelope: Decimal | None = None
+    title: str = ""
+    kind: TaskKind = TaskKind.WORK
+    # Versions the job key when a blocked task is released (migration 0037).
+    dispatch_seq: int = 0
+    plan_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)

@@ -532,11 +532,9 @@ def test_app_role_cannot_write_workflow_results(app_engine: Engine, statement: s
         "DELETE FROM record",
         "UPDATE evidence SET exit_code = 0",
         "DELETE FROM evidence",
-        # the worker cannot reshape the task graph or create work
-        f"INSERT INTO task_dependency (task_id, depends_on_task_id) "
-        f"VALUES ('{_SOME_ID}', '{_SOME_ID}')",
+        # the worker adds tasks and edges for the Orchestrator, never removes them
         "DELETE FROM task_dependency",
-        f"INSERT INTO task (id, department) VALUES ('{_SOME_ID}', 'eng')",
+        "DELETE FROM task",
     ],
 )
 def test_worker_role_cannot_rewrite_history_or_the_task_graph(

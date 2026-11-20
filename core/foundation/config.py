@@ -49,3 +49,18 @@ class ApiSettings(_EnvSettings):
     @property
     def api_docs_enabled(self) -> bool:
         return self.app_env is not AppEnv.PRODUCTION
+
+
+class WebAuthnSettings(_EnvSettings):
+    """Relying party for passkeys. The API (sign-in) and the gateway (step-up)
+    must use the same values: the RP id is the site's host name and the origins
+    are the exact URLs the PWA is served from."""
+
+    webauthn_rp_id: str = Field(min_length=1)
+    webauthn_rp_name: str = Field(default="AI-COS", min_length=1)
+    # Comma-separated, e.g. "https://cos.example.com" or "http://localhost:8000".
+    webauthn_origins: str = Field(min_length=1)
+
+    @property
+    def origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.webauthn_origins.split(",") if o.strip()]

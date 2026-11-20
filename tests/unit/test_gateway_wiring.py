@@ -44,6 +44,8 @@ def test_pipeline_requires_governance():
 def test_create_app_from_env_wires_the_real_governance_stack(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setenv("INTERNAL_SECRET", "test-secret")
+    monkeypatch.setenv("WEBAUTHN_RP_ID", "localhost")
+    monkeypatch.setenv("WEBAUTHN_ORIGINS", "http://localhost:8000")
     app_engine, governance_engine = _engine("app"), _engine("governance")
 
     app = create_app_from_env(app_engine, governance_engine)

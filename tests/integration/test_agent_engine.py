@@ -473,7 +473,7 @@ def test_read_task_history_passes_admission_and_returns_real_history(make_system
 
     assert result["task_id"] == str(task_id)
     assert [(r["kind"], r["sender"], r["payload"]) for r in result["records"]] == [
-        ("report", "previous-author", {"summary": "earlier attempt"})
+        ("report", "previous-author", {"summary": "earlier attempt", "deliverable": ""})
     ]
     assert [(e["kind"], e["source"], e["exit_code"]) for e in result["evidence"]] == [
         ("test", "pytest", 0)
@@ -656,7 +656,7 @@ def test_agent_run_uses_the_tool_reports_and_moves_the_task_to_review(make_syste
         ("review_request", "workflow_engine", "applied"),
     ]
     assert records[0].run_id == run_id
-    assert records[0].payload == {"summary": "implemented and tested"}
+    assert records[0].payload == {"summary": "implemented and tested", "deliverable": ""}
 
     # model call, tool call, model call — each a step of the run
     steps = system.all(

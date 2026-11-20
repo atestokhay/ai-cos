@@ -4,8 +4,12 @@ import logging
 
 from core.contracts.task_queue import EnqueueRequest
 from core.task_queue.application.enqueue_job import EnqueueJob
-from core.workflow_engine.application.ports import AgentVersionResolverPort, TaskStorePort
-from core.workflow_engine.domain.rules import TASK_JOB_TYPE, job_idempotency_key
+from core.workflow_engine.application.ports import (
+    AgentVersionResolverPort,
+    PausePort,
+    TaskStorePort,
+)
+from core.workflow_engine.domain.rules import job_idempotency_key, job_type_for
 from core.workflow_engine.domain.states import TaskState
 
 _log = logging.getLogger(__name__)
@@ -32,10 +36,12 @@ class DispatchReadyTasks:
         tasks: TaskStorePort,
         enqueue_job: EnqueueJob,
         agent_versions: AgentVersionResolverPort,
+        pauses: PausePort | None = None,
     ) -> None:
         self._tasks = tasks
         self._enqueue_job = enqueue_job
         self._agent_versions = agent_versions
+        self._pauses = pauses
 
     def execute(self) -> int:
         """Returns the number of tasks moved to running."""
@@ -46,6 +52,10 @@ class DispatchReadyTasks:
 
         dispatched = 0
         for task in self._tasks.list_in_states([TaskState.READY]):
+            if self._pauses is not None:
+                reason = self._pauses.pause_reason(task)
+                if reason is not None:
+                    continue  # its department or project is paused by the founder
             version_id = (
                 None
                 if task.owner_agent_id is None
@@ -67,8 +77,10 @@ class DispatchReadyTasks:
             self._enqueue_job.execute(
                 EnqueueRequest(
                     task_id=task.id,
-                    type=TASK_JOB_TYPE,
-                    idempotency_key=job_idempotency_key(task.id, task.revision_round),
+                    type=job_type_for(task.kind),
+                    idempotency_key=job_idempotency_key(
+                        task.id, task.revision_round, task.dispatch_seq
+                    ),
                     pinned_agent_version=version_id,
                 )
             )

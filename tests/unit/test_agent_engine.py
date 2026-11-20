@@ -16,7 +16,7 @@ from core.agent_engine.domain.exceptions import (
     OutputValidationError,
     StepLimitExceededError,
 )
-from core.agent_engine.domain.output import AGENT_OUTPUT_SCHEMA, parse_output
+from core.agent_engine.domain.output import RunMode, AGENT_OUTPUT_SCHEMA, parse_output
 from core.contracts.model_router import ModelCallResponse, ToolDefinition, UsageSummary
 from core.contracts.records import RecordKind, RecordStatus
 from core.contracts.task_queue import JobClaimResult, StepResult
@@ -35,7 +35,7 @@ BLOCKED = json.dumps({"kind": "blocked", "payload": {"reason": "no access"}})
 
 class TestParseOutput:
     def test_valid_report(self):
-        assert parse_output(REPORT) == (RecordKind.REPORT, {"summary": "done"})
+        assert parse_output(REPORT) == (RecordKind.REPORT, {"summary": "done", "deliverable": ""})
 
     def test_valid_blocked(self):
         assert parse_output(BLOCKED) == (RecordKind.BLOCKED, {"reason": "no access"})
@@ -395,4 +395,45 @@ class TestAgentExecutor:
         assert seen == {
             "task_id": claim.task_id, "job_id": claim.job_id, "run_id": claim.run_id,
             "worker_id": WORKER_ID, "agent_version_id": VERSION_ID, "run_step": "runner",
+            "mode": RunMode.AUTHORING,
         }
+
+    def test_review_job_runs_in_review_mode(self):
+        seen = {}
+
+        class Engine:
+            def execute(self, **kwargs):
+                seen.update(kwargs)
+
+        claim = self._claim(VERSION_ID).model_copy(update={"job_type": "task_review"})
+        AgentExecutor(Engine(), WORKER_ID).run(claim, "runner")
+        assert seen["mode"] is RunMode.REVIEW
+
+    def test_unknown_job_type_fails(self):
+        claim = self._claim(VERSION_ID).model_copy(update={"job_type": "mystery"})
+        with pytest.raises(AgentEngineError, match="unknown job type"):
+            AgentExecutor(object(), WORKER_ID).run(claim, "runner")
+
+    def test_analysis_job_needs_an_analysis_runner(self):
+        claim = self._claim(VERSION_ID).model_copy(update={"job_type": "plan_project"})
+        with pytest.raises(AgentEngineError, match="cannot run analysis"):
+            AgentExecutor(object(), WORKER_ID).run(claim, "runner")
+
+
+class TestReviewOutput:
+    def test_review_result_parses(self):
+        from core.agent_engine.domain.output import RunMode
+        kind, payload = parse_output(
+            '{"kind": "review_result", "payload": {"decision": "approved", "comments": "ok"}}',
+            RunMode.REVIEW,
+        )
+        assert kind is RecordKind.REVIEW_RESULT and payload["decision"] == "approved"
+
+    def test_review_mode_rejects_a_report(self):
+        from core.agent_engine.domain.output import RunMode
+        with pytest.raises(OutputValidationError):
+            parse_output('{"kind": "report", "payload": {"summary": "x"}}', RunMode.REVIEW)
+
+    def test_fenced_json_is_accepted(self):
+        kind, _ = parse_output('```json\n{"kind": "blocked", "payload": {"reason": "x"}}\n```')
+        assert kind is RecordKind.BLOCKED

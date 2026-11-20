@@ -5,6 +5,7 @@ pattern established in core.model_router.infrastructure.
 """
 
 import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -43,11 +44,14 @@ _AUDIT_LOCK_KEY = int.from_bytes(
 )
 
 # The only rules until Git-backed policy storage exists: a model call and the
-# read-only read_task_history tool, both L0. Every other tool stays unknown,
-# which evaluate() treats as L4/deny.
+# read-only read_task_history tool (L0), and the founder's plan approval (L3).
+# Every other tool stays unknown, which evaluate() treats as L4/deny.
 _BASELINE_RULES = {
     "model_call": PermissionLevel.L0,
     "read_task_history": PermissionLevel.L0,
+    # business-rules §7 step 8: brief, plan and spending cap are approved by
+    # the founder in a single L3 decision.
+    "approve_plan": PermissionLevel.L3,
 }
 
 
@@ -107,10 +111,12 @@ class SqlApprovalStore:
                     """
                     INSERT INTO approval (
                         id, verdict_id, payload_hash, risk_summary, status,
-                        expiry, consumed_time, passkey_assertion_reference, created_at
+                        expiry, consumed_time, passkey_assertion_reference, created_at,
+                        payload, tool, requested_by
                     ) VALUES (
                         :id, :verdict_id, :payload_hash, :risk_summary, :status,
-                        :expiry, :consumed_time, :passkey_assertion_reference, :created_at
+                        :expiry, :consumed_time, :passkey_assertion_reference, :created_at,
+                        CAST(:payload AS JSONB), :tool, :requested_by
                     )
                     """
                 ),
@@ -124,35 +130,47 @@ class SqlApprovalStore:
                     "consumed_time": request.consumed_time,
                     "passkey_assertion_reference": request.passkey_assertion_reference,
                     "created_at": datetime.now(timezone.utc),
+                    "payload": None if request.payload is None else json.dumps(request.payload),
+                    "tool": request.tool,
+                    "requested_by": request.requested_by,
                 },
             )
 
     def get_by_id(self, request_id: uuid.UUID) -> ApprovalRequest | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                text(
-                    """
-                    SELECT id, verdict_id, payload_hash, risk_summary, status,
-                           expiry, consumed_time, passkey_assertion_reference
-                    FROM approval WHERE id = :id
-                    """
-                ),
+                text(f"SELECT {_APPROVAL_COLUMNS} FROM approval WHERE id = :id"),
                 {"id": str(request_id)},
             ).one_or_none()
-        if row is None:
-            return None
-        return ApprovalRequest(
-            id=uuid.UUID(str(row.id)),
-            verdict_id=uuid.UUID(str(row.verdict_id)),
-            payload_hash=row.payload_hash,
-            risk_summary=row.risk_summary,
-            status=ApprovalStatus(row.status),
-            expiry=row.expiry.replace(tzinfo=timezone.utc)
-            if row.expiry.tzinfo is None
-            else row.expiry,
-            consumed_time=row.consumed_time,
-            passkey_assertion_reference=row.passkey_assertion_reference,
-        )
+        return None if row is None else _approval(row)
+
+    def list_requests(
+        self, statuses: list[str] | None = None, limit: int = 100
+    ) -> list[ApprovalRequest]:
+        clause = "WHERE status = ANY(:statuses)" if statuses else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT {_APPROVAL_COLUMNS} FROM approval {clause} "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"statuses": statuses, "limit": limit},
+            ).all()
+        return [_approval(r) for r in rows]
+
+    def approve(self, request_id: uuid.UUID, assertion_reference: str, now: datetime) -> bool:
+        """pending → approved, only while unexpired. False if the row was not
+        pending any more (a concurrent decision) or had expired."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    "UPDATE approval SET status = 'approved', "
+                    "passkey_assertion_reference = :ref "
+                    "WHERE id = :id AND status = 'pending' AND expiry > :now"
+                ),
+                {"id": str(request_id), "ref": assertion_reference, "now": now},
+            )
+        return result.rowcount == 1
 
     def consume(self, request_id: uuid.UUID, consumed_time: datetime) -> None:
         with self._engine.begin() as conn:
@@ -191,6 +209,35 @@ class SqlApprovalStore:
                 {"cutoff": cutoff},
             )
             return result.rowcount
+
+
+_APPROVAL_COLUMNS = (
+    "id, verdict_id, payload_hash, risk_summary, status, expiry, consumed_time, "
+    "passkey_assertion_reference, payload, tool, requested_by, created_at"
+)
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
+
+
+def _approval(row) -> ApprovalRequest:
+    return ApprovalRequest(
+        id=uuid.UUID(str(row.id)),
+        verdict_id=uuid.UUID(str(row.verdict_id)),
+        payload_hash=row.payload_hash,
+        risk_summary=row.risk_summary,
+        status=ApprovalStatus(row.status),
+        expiry=_utc(row.expiry),
+        consumed_time=_utc(row.consumed_time),
+        passkey_assertion_reference=row.passkey_assertion_reference,
+        payload=row.payload,
+        tool=row.tool,
+        requested_by=row.requested_by,
+        created_at=_utc(row.created_at),
+    )
 
 
 class SqlPolicyStore:
@@ -343,6 +390,65 @@ class SqlBudgetStore:
             set_by=row.set_by,
         )
 
+    def set(self, scope: BudgetScope, scope_id: str, cap: Decimal, set_by: str) -> Budget:
+        """One cap per (scope, scope_id): insert or replace."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "INSERT INTO budget (id, scope, scope_id, cap, set_by) "
+                    "VALUES (:id, :scope, :scope_id, :cap, :set_by) "
+                    "ON CONFLICT (scope, scope_id) DO UPDATE "
+                    "SET cap = EXCLUDED.cap, set_by = EXCLUDED.set_by, created_at = now() "
+                    "RETURNING id"
+                ),
+                {"id": str(new_uuid7()), "scope": scope.value, "scope_id": scope_id,
+                 "cap": cap, "set_by": set_by},
+            ).one()
+        return Budget(id=uuid.UUID(str(row.id)), scope=scope, scope_id=scope_id,
+                      cap=cap, set_by=set_by)
+
+    def list(self) -> list[Budget]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT id, scope, scope_id, cap, set_by FROM budget ORDER BY scope, scope_id")
+            ).all()
+        return [
+            Budget(id=uuid.UUID(str(r.id)), scope=BudgetScope(r.scope), scope_id=r.scope_id,
+                   cap=Decimal(str(r.cap)), set_by=r.set_by)
+            for r in rows
+        ]
+
+
+_TASK_SCOPE_COLUMNS = {
+    BudgetScope.TASK: "id",
+    BudgetScope.PROJECT: "project_id",
+    BudgetScope.DEPARTMENT: "department",
+}
+
+
+class SqlRunScopeResolver:
+    """The task, project and department a run belongs to (app role)."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def scopes_for_run(self, run_id: uuid.UUID) -> dict[BudgetScope, str]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT t.id, t.project_id, t.department FROM run r "
+                    "JOIN job j ON j.id = r.job_id JOIN task t ON t.id = j.task_id "
+                    "WHERE r.id = :run_id"
+                ),
+                {"run_id": str(run_id)},
+            ).one_or_none()
+        if row is None:
+            return {}
+        scopes = {BudgetScope.TASK: str(row.id), BudgetScope.DEPARTMENT: row.department}
+        if row.project_id is not None:
+            scopes[BudgetScope.PROJECT] = str(row.project_id)
+        return scopes
+
 
 class SqlSpendReader:
     """Sums recorded cost per budget scope.
@@ -361,10 +467,20 @@ class SqlSpendReader:
             return self._spent_between(*month_window(now))
         if scope is BudgetScope.RUN:
             return self._spent_by_run(scope_id)
-        # TODO(orchestrator): task, project and department spend. cost_ledger
-        # carries only run_id; attributing cost to these scopes needs the
-        # Project and Department schema. Until then their caps are not enforced.
-        return None
+        column = _TASK_SCOPE_COLUMNS.get(scope)
+        if column is None:
+            return None
+        # cost_ledger carries run_id; the scope is reached through run → job → task.
+        with self._engine.connect() as conn:
+            total = conn.execute(
+                text(
+                    "SELECT COALESCE(SUM(c.cost_usd), 0) FROM cost_ledger c "
+                    "JOIN run r ON r.id = c.run_id JOIN job j ON j.id = r.job_id "
+                    f"JOIN task t ON t.id = j.task_id WHERE t.{column}::text = :scope_id"
+                ),
+                {"scope_id": scope_id},
+            ).scalar_one()
+        return Decimal(str(total))
 
     def _spent_between(self, start: datetime, end: datetime) -> Decimal:
         with self._engine.connect() as conn:
@@ -490,3 +606,81 @@ class SqlAuditLog:
                 return False
             self._append_locked(conn, event, actor, subject)
             return True
+
+
+class SqlGovernanceReader:
+    """Read models for the founder's audit and governance screens (governance role)."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def audit_entries(self, limit: int = 100, query: str | None = None) -> list[dict]:
+        clause = "WHERE event ILIKE :q OR subject ILIKE :q OR actor ILIKE :q" if query else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, event, actor, subject, recorded_at FROM audit_log "
+                    f"{clause} ORDER BY recorded_at DESC, id DESC LIMIT :limit"
+                ),
+                {"limit": limit, "q": f"%{query}%" if query else None},
+            ).all()
+        return [
+            {"id": str(r.id), "event": r.event, "actor": r.actor, "subject": r.subject,
+             "recorded_at": _utc(r.recorded_at).isoformat()}
+            for r in rows
+        ]
+
+    def verify_audit_chain(self) -> dict:
+        """Recompute the hash chain over every row, oldest first."""
+        expected = _SENTINEL_HASH
+        count = 0
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, event, actor, subject, previous_row_hash FROM audit_log "
+                    "ORDER BY recorded_at, id"
+                )
+            )
+            for row in rows:
+                if row.previous_row_hash != expected:
+                    return {"intact": False, "rows": count, "broken_at": str(row.id)}
+                expected = _audit_chain_hash(
+                    AuditEntry(
+                        id=uuid.UUID(str(row.id)), event=row.event, actor=row.actor,
+                        subject=row.subject, previous_row_hash=row.previous_row_hash,
+                    )
+                )
+                count += 1
+        return {"intact": True, "rows": count, "broken_at": None}
+
+    def verdicts(self, limit: int = 100) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, tool, redacted_arguments, permission_level, decision, reason, "
+                    "issued_at FROM verdict ORDER BY issued_at DESC LIMIT :limit"
+                ),
+                {"limit": limit},
+            ).all()
+        return [
+            {"id": str(r.id), "tool": r.tool, "arguments": r.redacted_arguments,
+             "permission_level": r.permission_level, "decision": r.decision,
+             "reason": r.reason, "issued_at": _utc(r.issued_at).isoformat()}
+            for r in rows
+        ]
+
+    def emergency_history(self, limit: int = 20) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, level, scope, who, reason, cleared_by, created_at "
+                    "FROM emergency_state ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"limit": limit},
+            ).all()
+        return [
+            {"id": str(r.id), "level": r.level, "scope": r.scope, "who": r.who,
+             "reason": r.reason, "cleared_by": r.cleared_by,
+             "created_at": _utc(r.created_at).isoformat()}
+            for r in rows
+        ]

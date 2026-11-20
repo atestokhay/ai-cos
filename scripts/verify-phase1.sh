@@ -22,7 +22,7 @@ exec > >(tee .tools/verify-phase1-last.log) 2>&1
 # Nothing in the caller's environment may steer the project or override secrets.
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
 unset POSTGRES_PASSWORD MIGRATOR_DB_PASSWORD APP_DB_PASSWORD APP_ENV LOG_LEVEL
-unset GOVERNANCE_DB_PASSWORD WORKER_DB_PASSWORD
+unset GOVERNANCE_DB_PASSWORD WORKER_DB_PASSWORD INTERNAL_SECRET DEEPSEEK_API_KEY
 
 # --- Result tracking --------------------------------------------------------
 
@@ -163,6 +163,7 @@ MIGRATOR_SECRET=$(new_secret)
 APP_SECRET=$(new_secret)
 GOVERNANCE_SECRET=$(new_secret)
 WORKER_SECRET=$(new_secret)
+INTERNAL_SECRET_VALUE=$(new_secret)
 TOKEN=$(new_secret)
 
 (
@@ -172,10 +173,15 @@ TOKEN=$(new_secret)
     printf 'GOVERNANCE_DB_PASSWORD=%s\nWORKER_DB_PASSWORD=%s\n' \
         "$GOVERNANCE_SECRET" "$WORKER_SECRET" >>"$ENV_FILE"
     printf 'APP_ENV=development\nLOG_LEVEL=INFO\nAPI_PORT=%s\n' "$API_PORT" >>"$ENV_FILE"
+    # The gateway always runs; it needs the worker-gateway secret, no provider key.
+    printf 'INTERNAL_SECRET=%s\nDEEPSEEK_API_KEY=\n' "$INTERNAL_SECRET_VALUE" >>"$ENV_FILE"
     printf 'APP_ENV=production\nDB_HOST=db\nDB_PORT=5432\nDB_NAME=aicos\nDB_USER=app\nDB_PASSWORD=%s\n' \
         "$APP_SECRET" >"$PROD_ENV_FILE"
-    printf '%s\n%s\n%s\n%s\n%s\n' \
-        "$PG_SECRET" "$MIGRATOR_SECRET" "$APP_SECRET" "$GOVERNANCE_SECRET" "$WORKER_SECRET" >"$SECRETS_FILE"
+    # The API refuses to start without its passkey relying party.
+    printf 'WEBAUTHN_RP_ID=localhost\nWEBAUTHN_ORIGINS=http://localhost:8000\n' >>"$PROD_ENV_FILE"
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+        "$PG_SECRET" "$MIGRATOR_SECRET" "$APP_SECRET" "$GOVERNANCE_SECRET" "$WORKER_SECRET" \
+        "$INTERNAL_SECRET_VALUE" >"$SECRETS_FILE"
 )
 
 C=("${D[@]}" compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/compose.yaml" --project-directory "$ROOT")

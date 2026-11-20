@@ -6,8 +6,9 @@ import signal
 import socket
 import threading
 
-from apps.worker.config import WorkerSettings
 import httpx
+
+from apps.worker.config import WorkerSettings
 
 from apps.worker.executor import AgentExecutor, JobExecutor, StubExecutor
 from apps.worker.loop import WorkerLoop
@@ -35,7 +36,21 @@ from core.task_queue.infrastructure.sql_task_queue import (
     SqlWorkerRegistry,
 )
 from core.workflow_engine.application.dispatch import DispatchReadyTasks
-from core.workflow_engine.application.records import SubmitRecord
+from core.memory_engine.application.use_cases import RecordMemory, RetrieveContext
+from core.memory_engine.infrastructure.sql_memory import SqlMemoryStore
+from core.orchestrator.application.analysis import RunAnalysis
+from core.orchestrator.application.commands import ProcessCommands
+from core.orchestrator.application.plans import ResolvePlans
+from core.orchestrator.application.progress import (
+    CompleteProjects,
+    DispatchReviews,
+    PromoteReadyTasks,
+    RecordAcceptedWork,
+)
+from core.orchestrator.infrastructure.http_approvals import HttpApprovalGateway
+from core.orchestrator.infrastructure.review_jobs import QueueReviewJobs
+from core.orchestrator.infrastructure.sql_orchestrator import SqlOrchestratorStore, SqlPauseReader
+from core.workflow_engine.application.records import RecordEvidence, SubmitRecord
 from core.workflow_engine.application.sync_jobs import SyncTasksWithJobs
 from core.workflow_engine.infrastructure.sql_workflow import (
     SqlEvidenceStore,
@@ -68,9 +83,15 @@ def main() -> None:
     tasks = SqlTaskStore(engine)
     records = SqlRecordStore(engine)
     agents = SqlAgentStore(engine)
-    dispatch = DispatchReadyTasks(tasks, EnqueueJob(SqlJobEnqueuer(enqueue_engine)), agents)
     sync = SyncTasksWithJobs(tasks, SqlJobReader(engine), records)
     submit_record = SubmitRecord(tasks, records, SqlEvidenceStore(engine))
+
+    pauses = SqlPauseReader(engine)
+    dispatch = DispatchReadyTasks(
+        tasks, EnqueueJob(SqlJobEnqueuer(enqueue_engine)), agents, pauses
+    )
+    record_evidence = RecordEvidence(tasks, SqlEvidenceStore(engine))
+    idle_steps: list = []
 
     gateway_http: httpx.Client | None = None
     executor: JobExecutor
@@ -78,16 +99,42 @@ def main() -> None:
         gateway_http = httpx.Client(
             base_url=settings.gateway_url, timeout=settings.gateway_timeout_seconds
         )
-        gateway = HttpGatewayClient(
-            gateway_http, settings.internal_secret.get_secret_value()
+        secret = settings.internal_secret.get_secret_value()
+        gateway = HttpGatewayClient(gateway_http, secret)
+        memory = RetrieveContext(SqlMemoryStore(engine))
+        orchestrator = SqlOrchestratorStore(engine)
+        run_analysis = RunAnalysis(
+            agents=agents, tasks=tasks, records=records, projects=orchestrator,
+            gateway=gateway, submit_record=submit_record, record_evidence=record_evidence,
+            events=orchestrator, memory=memory,
         )
         executor = AgentExecutor(
-            RunAgent(agents, tasks, records, gateway, submit_record), worker.id
+            RunAgent(agents, tasks, records, gateway, submit_record,
+                     memory=memory, record_evidence=record_evidence),
+            worker.id,
+            run_analysis,
         )
 
         def on_job_succeeded(claim: JobClaimResult) -> None:
             # The agent wrote its own record during the run.
             sync.execute_for(claim.task_id)
+
+        # The Orchestrator's steps, in dependency order: commands create work,
+        # approved plans become tasks, ready tasks run, finished work is reviewed.
+        idle_steps = [
+            ProcessCommands(commands=orchestrator, projects=orchestrator, tasks=tasks,
+                            submit_record=submit_record, events=orchestrator).execute,
+            ResolvePlans(projects=orchestrator,
+                         approvals=HttpApprovalGateway(gateway_http, secret),
+                         submit_record=submit_record, events=orchestrator).execute,
+            PromoteReadyTasks(orchestrator, tasks).execute,
+            dispatch.execute,
+            DispatchReviews(orchestrator, agents,
+                            QueueReviewJobs(EnqueueJob(SqlJobEnqueuer(enqueue_engine)))).execute,
+            sync.execute,
+            CompleteProjects(orchestrator, orchestrator).execute,
+            RecordAcceptedWork(orchestrator, RecordMemory(SqlMemoryStore(engine))).execute,
+        ]
 
     else:
         _log.warning("worker.stub_executor jobs are simulated; no agent runs")
@@ -97,6 +144,8 @@ def main() -> None:
         def on_job_succeeded(claim: JobClaimResult) -> None:
             reporter.report(claim.task_id, claim.run_id)
             sync.execute_for(claim.task_id)
+
+        idle_steps = [dispatch.execute, sync.execute]
 
     loop = WorkerLoop(
         worker_id=worker.id,
@@ -109,9 +158,8 @@ def main() -> None:
         heartbeat_seconds=settings.worker_heartbeat_seconds,
         poll_seconds=settings.worker_poll_seconds,
         on_job_succeeded=on_job_succeeded,
-        # Run only when there is no job to claim. TODO(orchestrator): the
-        # Orchestrator may take over dispatch; nothing else triggers it today.
-        idle_steps=(dispatch.execute, sync.execute),
+        # Run only when there is no job to claim.
+        idle_steps=idle_steps,
     )
 
     stop = threading.Event()
