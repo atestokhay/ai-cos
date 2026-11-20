@@ -52,7 +52,7 @@ layers = [
     "orchestrator",
     "agent_engine",
     "workflow_engine",
-    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials | runner_protocol",
     "contracts | foundation",
 ]
 
@@ -288,3 +288,15 @@ name = "account credentials are reachable only from the gateway (architecture 4.
 type = "forbidden"
 source_modules = ["apps.api", "apps.worker", "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue"]
 forbidden_modules = ["core.credentials"]
+
+[[tool.importlinter.contracts]]
+name = "runner_protocol module layering"
+type = "layers"
+containers = ["core.runner_protocol"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "runner_protocol domain stays framework and crypto free"
+type = "forbidden"
+source_modules = ["core.runner_protocol.domain", "core.runner_protocol.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "cryptography"]
