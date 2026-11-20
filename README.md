@@ -116,7 +116,7 @@ stateDiagram-v2
 
 ## Known limits and external setup
 
-- **No Runner, GitHub, deployment or publishing.** No code is executed anywhere; engineering work yields text. Code-related completion criteria (CI evidence) cannot be met yet.
+- **Runner and GitHub are built but not live.** The signed Runner protocol, the sandbox and the GitHub delivery rules (L1 PR, L2 merge after independent review and green CI, L3 deploy of the exact approved commit) exist and are tested against mocks only; nothing in the running system calls them until the Runner has its own host and a GitHub App is registered. No code is executed in production; engineering work yields text.
 - **Model provider:** DeepSeek is the only adapter; it has not been exercised against the live API in this repository. Tool definitions may need the OpenAI-compatible `{"type": "function"}` wrapper (ADR-0007).
 - **Web Push is implemented but not verified with a real browser** (it needs an HTTPS origin). Quiet hours and the daily digest are not implemented.
 - **HTTPS and a domain** are needed for passkeys on a phone (reverse proxy, see above).

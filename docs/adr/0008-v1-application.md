@@ -160,3 +160,32 @@ doubles exist only inside the test suite.
 - **Workspace:** a `TaskWorkspacePort`; only an in-memory implementation exists, in the test suite. Durable storage belongs to the project workspace volume on the Runner host (§4.2) and is not built.
 - **Open for production:** sandbox results as `test` evidence need a write path (the gateway's app role cannot insert evidence today) — decide when the Runner host exists.
 - **Verified end to end in tests:** an Agent Engine run writes two files and calls `run_tests` through the real `ToolDispatcher` (governance verdicts, requested-tools check, schemas) and the signed `RunnerClient` to the mock Runner, then reports; policy denial and unrequested tools are refused and recorded; bad paths, extra arguments and unknown profiles never reach the Runner.
+
+### H. GitHub delivery (no App registered; fully mocked)
+- **Package `core/delivery`:** rules in the domain, GitHub behind `SourceControlPort`, review facts behind `ReviewFactsPort`, approvals behind `ApprovalConsumerPort`.
+- **L1 — branch, commit, pull request (`ProposeChange`):** agents write only to `aicos/<task>-<slug>` branches, never the default branch; one commit through the Git Data API (blobs in a tree on the parent, ref moved with `force: false`); re-running reuses the branch and the open pull request. Paths cannot leave the repository or touch `.git/`.
+- **L2 — merge (`MergeReviewedChange`):** requires the Workflow Engine's records — the task `accepted` with an applied `approved` ReviewResult whose sender is not a Report author (`SqlReviewFacts`) — and CI check runs on the pull request's exact head commit, all successful/neutral/skipped. The merge call carries that head SHA, so a push after the review makes GitHub refuse it (409).
+- **L3 — production deploy (`DeployApprovedCommit`):** the founder approves the canonical payload `{action: deploy_production, repository, commit (full SHA), version, environment: production}`; the deploy consumes that approval (single use, payload hash, expiry — the Phase 3 `ConsumeApproval`) and creates a GitHub Deployment whose `ref` is that exact SHA. Staging is L2 and is not built here.
+- **GitHub App client (`GitHubAppClient`):** App JWT (RS256, ≤10 min, `iss` = App id) → installation token requested for the single repository, cached until 5 minutes before expiry; credentials come from `CredentialVault.use` with scope `repo:owner/name`, so each token mint is audited.
+- **Not wired:** neither the gateway nor any agent tool calls it; `deploy_production` and the GitHub actions are not in the baseline policy. Wiring needs the founder's GitHub App and policy entries (`open_pull_request` L1, `merge_pull_request` L2, `deploy_production` L3).
+- **Verified against a mock GitHub that checks the JWT signature and the token:** L1 flow and idempotency, default-branch protection, repository scoping of the credential, every L2 refusal (same author, no review, red/pending/missing CI, head moved), L3 exact-commit deploy, single use, other commit/version refused, pending and expired approvals refused. `SqlReviewFacts` is tested against PostgreSQL. No live GitHub call was made.
+
+### Also fixed overnight
+- `RecordAcceptedWork` could be starved by accepted tasks without a project (commit `9dde6ac`); found by re-running the suite after a migration downgrade/upgrade cycle.
+
+### Overnight status
+
+| Sub-task | Status | Commit |
+|---|---|---|
+| (baseline) V1 application, already verified by the founder in Docker | committed | `df974a4` |
+| A. DeepSeek tool format | done; live API not exercised | `43f2802` |
+| B. WebAuthn RP configuration | done; no live device (no Tailscale) | `c877e1a` |
+| C. Web Push, five categories | done; real browser delivery not verified (no HTTPS origin) | `8d7da19` |
+| D. Scoped credentials | done; no real credential | `9f21484` |
+| E. Runner protocol (gateway side) | done; mock Runner in tests only | `9cb74e3` |
+| F. `apps/runner` sandbox | done; real containers not run (no Docker without sudo); production forbidden until own host | `2aa4831` |
+| G. Code tools | done; wired only in tests | `d48a41f` |
+| H. GitHub delivery | done; mocked, not wired | this commit |
+| fix: task history starvation | done | `9dde6ac` |
+
+Nothing was blocked on an irreversible or ambiguous decision. Push was not done.

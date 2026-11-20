@@ -52,7 +52,7 @@ layers = [
     "orchestrator",
     "agent_engine",
     "workflow_engine",
-    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials | runner_protocol",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials | runner_protocol | delivery",
     "contracts | foundation",
 ]
 
@@ -312,3 +312,15 @@ forbidden_modules = [
     "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue",
     "core.memory_engine", "core.notifications", "core.model_router", "core.tool_registry",
 ]
+
+[[tool.importlinter.contracts]]
+name = "delivery module layering"
+type = "layers"
+containers = ["core.delivery"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "delivery domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.delivery.domain", "core.delivery.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "cryptography"]
