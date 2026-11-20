@@ -185,7 +185,23 @@ doubles exist only inside the test suite.
 | E. Runner protocol (gateway side) | done; mock Runner in tests only | `9cb74e3` |
 | F. `apps/runner` sandbox | done; real containers not run (no Docker without sudo); production forbidden until own host | `2aa4831` |
 | G. Code tools | done; wired only in tests | `d48a41f` |
-| H. GitHub delivery | done; mocked, not wired | this commit |
+| H. GitHub delivery | done; mocked, not wired | `1b29f19` |
 | fix: task history starvation | done | `9dde6ac` |
 
 Nothing was blocked on an irreversible or ambiguous decision. Push was not done.
+
+### Morning (Sabah için)
+
+**Founder's three actions** (nothing tonight could do or simulate them):
+1. **Buy the Runner VPS** (separate host, §4.2). Then: rootless Docker, `AICOS_RUNNER_ISOLATED_HOST=1`, `RUNNER_VERIFY_KEY` from `docker compose exec gateway python -m apps.gateway.admin runner-keys` (the private half goes into the gateway's `.env`), `RUNNER_IMAGES`, no route to PostgreSQL, egress closed. Run the live sandbox tests there with `AICOS_TEST_DOCKER=1`.
+2. **Install Tailscale** on the server and the phone; enable MagicDNS and HTTPS; `sudo tailscale serve --bg 8000`; set `WEBAUTHN_RP_ID`/`WEBAUTHN_ORIGINS` to the `*.ts.net` address; re-enrol passkeys with a setup code; generate `VAPID_PRIVATE_KEY`; enable notifications on each device (iPhone: from the Home Screen app).
+3. **Register the GitHub App** on github.com (repository contents, pull requests, checks read, deployments; installed on the chosen repositories only), put its id, installation id and private key into `./secrets/credentials.json` (`chmod 600`, `chown 10001`).
+
+**Before relying on tonight's work** (needs `sudo`):
+- `sudo docker compose --profile worker up -d --build --wait` (dependencies changed: `http-ece`; the gateway now mounts `./secrets`).
+- Stop the worker, then `sudo docker compose exec -T api pytest -q -p no:cacheprovider tests/integration` and `scripts/verify-phase1.sh` on PostgreSQL 18.
+
+**Decisions waiting for the founder** (none blocked a commit):
+- Merge `v1-application` and push (nothing was pushed).
+- Policy entries to wire Runner and GitHub once live: `write_file`/`read_file`/`run_tests` L0, `open_pull_request` L1, `merge_pull_request` L2, `deploy_production` L3 — a governance change, the founder's call (business-rules §9.4).
+- Where sandbox test results become `test` evidence (the gateway's app role cannot insert evidence today).
