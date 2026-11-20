@@ -98,3 +98,14 @@ The gateway now always runs (no `agents` profile) and starts without a provider 
 - **Budget reservations** are still not persisted (ADR-0005).
 - **Status questions** go to the Orchestrator model rather than being answered from records.
 - **Single API process, single founder** by design.
+
+## Overnight work, 2026-11-20/21 (unattended)
+
+The founder authorised an unattended run: one commit per sub-task, no push, decisions recorded here.
+No VPS, Tailscale, HTTPS origin or GitHub App exists yet, so nothing below was verified live; test
+doubles exist only inside the test suite.
+
+### A. DeepSeek tool format (closes the ADR-0007 limit)
+- Tool definitions go out as OpenAI-compatible function tools `{"type": "function", "function": {name, description, parameters}}`; a tool with no declared parameters gets `{"type": "object", "properties": {}}` because function tools need an object schema.
+- The response's `model_id` is now the selected model's id; it was the request's (empty when the tier chose the model).
+- Verified: request bodies on a scripted transport, and the Agent Engine's full tool loop (assistant `tool_calls`, `tool` reply with `tool_call_id`) through the real adapter. Not verified against the live API.

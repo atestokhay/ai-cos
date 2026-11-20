@@ -437,3 +437,59 @@ class TestReviewOutput:
     def test_fenced_json_is_accepted(self):
         kind, _ = parse_output('```json\n{"kind": "blocked", "payload": {"reason": "x"}}\n```')
         assert kind is RecordKind.BLOCKED
+
+
+
+class TestToolLoopOverTheDeepSeekWireFormat:
+    """The engine's tool loop through the real adapter, against DeepSeek's
+    OpenAI-compatible chat API (scripted transport)."""
+
+    def test_tool_call_round_trip(self):
+        import httpx
+
+        from apps.gateway.adapters.deepseek import DeepSeekAdapter
+        from tests.unit.test_deepseek_adapter import _adapter, _spec
+
+        replies = [
+            {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "read_task_history", "arguments": "{\"limit\": 5}"}}]},
+                "finish_reason": "tool_calls"}],
+             "usage": {"prompt_tokens": 20, "completion_tokens": 8}},
+            {"choices": [{"message": {"role": "assistant", "content": json.dumps(
+                {"kind": "report", "payload": {"summary": "read the history"}})},
+                "finish_reason": "stop"}],
+             "usage": {"prompt_tokens": 40, "completion_tokens": 12}},
+        ]
+        sent = []
+
+        def handler(request):
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json=replies.pop(0))
+
+        adapter = _adapter(httpx.MockTransport(handler))
+        assert isinstance(adapter, DeepSeekAdapter)
+
+        class AdapterGateway(FakeGateway):
+            def call_model(self, request):
+                self.model_requests.append(request)
+                return adapter.execute(request, _spec())
+
+        tools = [ToolDefinition(name="read_task_history", description="history",
+                                parameters={"type": "object", "properties": {"limit": {"type": "integer"}}})]
+        gateway = AdapterGateway([])
+        gateway.tools = tools
+        harness = Harness(gateway)
+        assert harness.run() is RecordKind.REPORT
+
+        first, second = sent
+        assert first["tools"][0]["type"] == "function"
+        assert first["tools"][0]["function"]["name"] == "read_task_history"
+        assistant, tool_reply = second["messages"][-2:]
+        assert assistant["role"] == "assistant"
+        assert assistant["tool_calls"][0] == {
+            "id": "call_1", "type": "function",
+            "function": {"name": "read_task_history", "arguments": "{\"limit\": 5}"}}
+        assert tool_reply["role"] == "tool" and tool_reply["tool_call_id"] == "call_1"
+        assert json.loads(tool_reply["content"]) == {"records": [{"kind": "report"}], "evidence": []}
+        assert gateway.tool_calls[0][:2] == ("read_task_history", {"limit": 5})
