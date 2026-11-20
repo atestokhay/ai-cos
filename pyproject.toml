@@ -300,3 +300,15 @@ name = "runner_protocol domain stays framework and crypto free"
 type = "forbidden"
 source_modules = ["core.runner_protocol.domain", "core.runner_protocol.application"]
 forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "cryptography"]
+
+[[tool.importlinter.contracts]]
+name = "the Runner holds no database, secrets or control-plane code (architecture 4.2)"
+type = "forbidden"
+source_modules = ["apps.runner"]
+forbidden_modules = [
+    "sqlalchemy", "psycopg", "httpx",
+    "apps.api", "apps.gateway", "apps.worker",
+    "core.foundation", "core.governance", "core.credentials", "core.identity",
+    "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue",
+    "core.memory_engine", "core.notifications", "core.model_router", "core.tool_registry",
+]
