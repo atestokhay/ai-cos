@@ -148,14 +148,14 @@ class TestRoleProvisioning:
             ("approval", "UPDATE", True),
             ("approval", "DELETE", False),
             # budget — read-only
-            ("budget", "INSERT", False),
+            ("budget", "INSERT", True),  # founder caps (0033)
             ("budget", "SELECT", True),
-            ("budget", "UPDATE", False),
+            ("budget", "UPDATE", True),
             ("budget", "DELETE", False),
             # emergency_state — read-only
-            ("emergency_state", "INSERT", False),
+            ("emergency_state", "INSERT", True),  # stop/resume (0033)
             ("emergency_state", "SELECT", True),
-            ("emergency_state", "UPDATE", False),
+            ("emergency_state", "UPDATE", True),
             ("emergency_state", "DELETE", False),
             # audit_log — append-only
             ("audit_log", "INSERT", True),
@@ -267,7 +267,7 @@ class TestApprovalStore:
         assert fetched2.status == ApprovalStatus.CONSUMED
         assert fetched2.consumed_time is not None
 
-    def test_idempotent_consume_does_not_change_first_consumed_time(
+    def test_double_consume_rejected_and_does_not_mutate_first_consumption(
         self, governance_engine
     ) -> None:
         pv_id = _seed_policy_version(governance_engine)
@@ -297,11 +297,16 @@ class TestApprovalStore:
 
         t1 = datetime.now(timezone.utc)
         store.consume(req.id, t1)
-        # Second consume: WHERE clause won't match (consumed_time IS NOT NULL), no-op.
-        store.consume(req.id, datetime.now(timezone.utc) + timedelta(seconds=5))
+        first = store.get_by_id(req.id)
+        assert first.status == ApprovalStatus.CONSUMED
+
+        # Second consume: single-use check fails and must not touch the row.
+        with pytest.raises(ValueError):
+            store.consume(req.id, datetime.now(timezone.utc) + timedelta(seconds=5))
 
         fetched = store.get_by_id(req.id)
-        assert fetched.consumed_time.replace(microsecond=0) == t1.replace(microsecond=0)
+        assert fetched.status == ApprovalStatus.CONSUMED
+        assert fetched.consumed_time == first.consumed_time
 
 
 class TestAuditLogChain:

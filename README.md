@@ -3,15 +3,14 @@
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests: 158/158 passing](https://img.shields.io/badge/tests-158%2F158%20passing-brightgreen)](#tests)
 
-**AI-COS: A security-first modular monolith foundation for orchestrating autonomous AI agents and complex workflows.**
+**AI-COS is a self-hosted AI company operating system for a solo founder.** You describe a goal; the Orchestrator turns it into requirements, questions and a plan; you approve the plan with a passkey; department agents do the work and their managers review it — every model and tool call passing through a governed gateway, every cost recorded and capped, every important action approved by you.
 
-> **Status: Phases 1–3 complete.** The service skeleton, database security model, model routing, gateway, and governance engine are implemented. Agents, workflows, the web UI, and the Orchestrator are not yet implemented. The service is not production-ready. `docs/` specifies the full target system, including components that do not exist yet.
+> **Status: V1 application implemented; not production-hardened.** The control plane (API + PWA, gateway, worker, PostgreSQL) runs end to end. There is **no Runner in production**: agents produce text work (plans, analyses, copy, reviews), never executed or deployed code. Web Push is implemented but not yet verified on a real device. See [Known limits](#known-limits-and-external-setup) and [ADR-0008](docs/adr/0008-v1-application.md).
 
-## Quickstart
+## Run AI-COS
 
-You need Docker Engine with the Compose plugin. The daemon does not start automatically; start it with `sudo systemctl start docker.service`. If your user is not in the `docker` group, prefix all `docker` commands with `sudo`.
+You need Docker Engine with the Compose plugin. The daemon does not start automatically; start it with `sudo systemctl start docker.service`. If your user is not in the `docker` group, prefix `docker` commands with `sudo`.
 
 **1. Clone the repository**
 
@@ -20,65 +19,86 @@ git clone https://github.com/atestokhay/ai-cos.git
 cd ai-cos
 ```
 
-**2. Create `.env` with generated passwords**
+**2. Create `.env`**
 
 ```bash
 cp .env.example .env && chmod 600 .env
-for v in POSTGRES_PASSWORD MIGRATOR_DB_PASSWORD APP_DB_PASSWORD GOVERNANCE_DB_PASSWORD; do
+for v in POSTGRES_PASSWORD MIGRATOR_DB_PASSWORD APP_DB_PASSWORD GOVERNANCE_DB_PASSWORD WORKER_DB_PASSWORD INTERNAL_SECRET; do
   sed -i "s/^$v=.*/$v=$(openssl rand -hex 32)/" .env
 done
 ```
 
+Then set `DEEPSEEK_API_KEY` (read only by the gateway). Without it everything runs except agent work: model calls fail with `provider_not_configured`. Assess the provider's data location, retention and training terms before sending it any project data (architecture §5.1).
+
 **3. Start the stack**
 
 ```bash
-sudo docker compose up -d --build --wait
+sudo docker compose --profile worker up -d --build --wait
 curl http://127.0.0.1:8000/health/ready    # {"status":"ok"}
 ```
 
-Stop it with `sudo docker compose down`. **`sudo docker compose down -v` permanently deletes the development database.**
+This starts PostgreSQL, the migrations, the gateway (no published port), the API with the PWA on `127.0.0.1:8000`, and the worker. Stop with `sudo docker compose --profile worker down`. **`down -v` permanently deletes the database.**
+
+**4. Enrol your passkeys**
+
+```bash
+sudo docker compose exec api python -m apps.api.admin setup-code "Your Name"
+```
+
+Open <http://localhost:8000> in Chrome, Edge or Firefox, enter the code, and create a passkey. Then in **Settings** add a second passkey (another device or a security key) and generate offline recovery codes. The setup code is also the break-glass recovery if every passkey and recovery code is lost; it needs shell access to the server.
+
+**Using a phone.** Passkeys are bound to one site and need HTTPS (only `localhost` is exempt). The simplest private route is Tailscale: install it on the server and the phone, enable MagicDNS and HTTPS certificates in the Tailscale admin console, run `sudo tailscale serve --bg 8000`, then set `WEBAUTHN_RP_ID=<machine>.<tailnet>.ts.net` and `WEBAUTHN_ORIGINS=https://<machine>.<tailnet>.ts.net` in `.env` and restart. A domain with a TLS reverse proxy works the same way. Passkeys registered on another address do not work on the new one: issue a new setup code, register again on the new address, then revoke the old passkeys in Settings. The API and the gateway refuse to start if the origin does not belong to the RP id or uses http off `localhost`. Install the PWA from the browser menu.
+
+**Notifications.** Push needs the HTTPS address above. Generate a VAPID key with `sudo docker compose exec gateway python -m apps.gateway.admin vapid-keys`, put the printed `VAPID_PRIVATE_KEY` line in `.env`, restart, then use **Settings → Notifications → Enable on this device** on each device. On iPhone and iPad, first add AI-COS to the Home Screen (Share → Add to Home Screen) and enable notifications from the installed app (iOS 16.4+). Categories: approvals, blocked escalations, budget thresholds, health alerts, completions.
+
+**Connected accounts.** Company and product account credentials (a GitHub App, an e-mail sending service, a hosting API) live only in the gateway: put a `credentials.json` (format in `core/credentials/infrastructure/file_source.py`) and any key files in `./secrets/`, `chmod 600` them and `sudo chown 10001` them (the gateway's user), then restart the gateway. Each credential names its owner (`company` or a `product`) and the scopes it may be used for; personal accounts are refused. Every use is written to the audit log. **System → Connected accounts** lists them without values.
+
+## Using it
+
+1. **Command → New project**: name and specification (typed or imported from Markdown). The text is stored verbatim as SpecVersion 1 with its SHA-256.
+2. The Orchestrator analyses it. Ambiguities arrive in the **Inbox** as questions; each answer becomes a new SpecVersion.
+3. The plan arrives in the **Inbox** as an approval: requirements (quoted from your text, or flagged as assumptions), tasks per department, dependencies and a spending cap. **Approve with passkey** binds your signature to that exact payload; **Reject** with a reason makes the Orchestrator revise it (two rounds, then it escalates).
+4. Tasks go to the department specialists; each finished task is reviewed by its department manager against the acceptance criteria and the recorded deliverable. Follow it on **Projects** and the task trace; cancel, retry, add notes, accept or request changes.
+5. **Budget & usage** shows spend per scope and lets you set caps (passkey). **Audit** shows the hash-chained audit log, verdicts and the permitted tools. **Emergency stop** is in the top bar of every screen.
 
 ## Why it is built this way
 
-**PostgreSQL least privilege.** Three database roles are enforced: `migrator` (DDL only), `app` (DML on model routing tables), and `governance` (DML on governance tables). No role ever holds privileges it does not use. `app` cannot touch governance tables and vice versa. `CREATE TABLE`, `CREATE SCHEMA`, and `CREATE TEMP TABLE` are rejected with SQLSTATE `42501` for both runtime roles. Privileges inherited through `PUBLIC` are revoked, and runtime roles cannot connect to other databases.
+**The gateway is the only privileged process.** It alone holds the provider key and the `governance` database role. The worker reaches it with an internal secret for model calls, tools and opening/consuming approvals; the API holds no gateway credential at all and forwards the founder's own session, while approvals, budget caps and resume need a passkey assertion the gateway verifies itself.
 
-**Layer boundaries enforced by tests.** `import-linter` runs in the test suite with 12 contracts, so a boundary violation fails the build instead of waiting for code review:
+**PostgreSQL least privilege.** Four roles: `migrator` (DDL), `app` (API: identity, commands, projects, read models), `worker` (queue, records, Orchestrator writes), `governance` (gateway only: policy, verdicts, approvals, budgets, emergency state, audit log). Specifications, records, evidence and agent definitions are insert-only for every runtime role. Integration tests assert the refusals (SQLSTATE `42501`).
 
-- `core` cannot import `apps`.
-- `domain` and `application` layers within every `core` module cannot import FastAPI, SQLAlchemy, Psycopg, or httpx.
-- Routes cannot reach `infrastructure`.
-- Application code cannot import Alembic.
-- A new `core` package fails the layering check until it is explicitly added to the layers contract.
+**Layer boundaries enforced by tests.** 32 import-linter contracts: `core` never imports `apps`; every core package is layered `domain → application → infrastructure`, with framework-free domain and application layers; the Agent Engine and Orchestrator reach models, tools and approvals only through gateway ports; the API cannot import gateway, governance or model-router code.
 
-**A modular monolith instead of premature microservices.** There is one codebase with explicit module boundaries. A service gets split out only for a different trust boundary or a measured scaling need.
-
-**A small network surface.** PostgreSQL publishes no host port, the API is published only on `127.0.0.1`, and both the API and migration images run as a non-root user. The `runtime` image contains no development dependencies.
-
-**Governance is code, not an LLM.** Policy decisions are made by a deterministic evaluator. No model is a policy authority. Deny-by-default: unknown tools and unknown argument patterns return L4/deny.
+**Governance is code, not an LLM.** Deny by default: an unknown tool is L4. Approvals are single-use, expiring and bound to the SHA-256 of a canonical payload; the risk summary is generated by code. Model output is data: it becomes a record only if it validates.
 
 ## Architecture
 
-**Request lifecycle (Gateway — execute / stream)**
-
 ```mermaid
-flowchart TD
-    A([Incoming request]) --> B{X-Internal-Secret\nauth check}
-    B -- fail --> C([401 Unauthorized])
-    B -- pass --> D{EmergencyState\ncheck\ngovernance · SEL}
-    D -- active --> E([GovernanceDeniedError])
-    D -- none active --> F{Policy evaluation\ndeny-by-default\nunknown → L4}
-    F -- DENY --> G([GovernanceDeniedError\nnever retried])
-    F -- ALLOW --> H{Approval gate\nL3 only}
-    H -- "missing / expired\nhash mismatch\nalready consumed" --> I([GovernanceDeniedError])
-    H -- "approved\n+ consume()" --> J[Budget check\nPhase 4 — deferred]
-    J --> K[Provider call\nDeepSeek adapter]
-    K -- transient error --> L{retry ≤ 3\nexp. backoff + jitter}
-    L -- retry --> K
-    L -- attempts exhausted --> M[Cost Ledger append\napp · INS\nevery attempt incl. failures]
-    K -- success --> M
-    M --> N[Audit Log append\ngovernance · INS\nhash-chained SHA-256]
-    N --> O([Response])
+flowchart LR
+    PWA[PWA<br/>apps/web] -- cookie session, CSRF --> API[API<br/>apps/api]
+    API -- founder session +<br/>passkey assertions --> GW[Gateway<br/>apps/gateway]
+    API --> DB[(PostgreSQL)]
+    W[Worker<br/>Orchestrator + Agent Engine] -- internal secret --> GW
+    W --> DB
+    GW -- governance role --> DB
+    GW -- provider key --> P[(Model provider)]
 ```
+
+| Path | Responsibility |
+|---|---|
+| `apps/web` | PWA: Today, Inbox, approvals, projects, task trace, command, company, budget, audit, memory, settings |
+| `apps/api` | Passkey auth and sessions, commands, read models, SSE, governance proxy; security headers, CSRF, rate limits |
+| `apps/gateway` | Governance admission, model routing, tools, founder governance routes, approval requests from the worker |
+| `apps/worker` | Job claim with lease and heartbeat; runs the Orchestrator's steps, analyses, agent and review runs |
+| `core/orchestrator` | Commands, specification analysis, plan approval and application, review dispatch, completion |
+| `core/agent_engine` | Agent definitions, bounded context with memory, model/tool loop, output validation |
+| `core/workflow_engine` | Task state machine, records, evidence, dependency gate, dispatch, job sync |
+| `core/task_queue` | PostgreSQL job queue: lease, fencing, steps, retries, emergency stop |
+| `core/governance` | Policy, verdicts, approvals, budgets, emergency state, hash-chained audit log |
+| `core/identity` | Passkeys, sessions, step-up challenges, recovery codes |
+| `core/memory_engine` | Sourced memory with full-text retrieval and review |
+| `core/model_router`, `core/tool_registry` | Tier routing and cost; typed tool definitions |
+| `core/contracts`, `core/foundation` | Cross-boundary DTOs (including the API error format); settings, engines, ids |
 
 **Approval lifecycle**
 
@@ -99,140 +119,48 @@ stateDiagram-v2
     expired --> [*]
 ```
 
-| Path | Responsibility |
-|---|---|
-| `apps/api` | HTTP layer and composition root for health endpoints |
-| `apps/gateway` | Privileged process: governance admission, model routing, DeepSeek adapter, retry, circuit breaker, cost recording |
-| `core/foundation` | Settings and database engine; no business logic |
-| `core/contracts` | Cross-boundary Pydantic DTOs (model router and governance) |
-| `core/health` | Readiness and liveness checks |
-| `core/model_router` | Tier/capability routing, provider abstraction, usage tracking |
-| `core/governance` | Deny-by-default policy evaluation, L0–L4, approval lifecycle, emergency state, audit log |
-| `migrations` | Alembic environment and versioned migrations (0001–0011) |
-| `docker/postgres/init` | Role and privilege setup on first volume creation |
-| `docker/postgres/ensure-roles.sh` | Idempotent role provisioning; runs on every `compose up` before migrations |
-| `scripts` | Acceptance test, license check, secret check |
+**Stack:** Python 3.12, FastAPI, SQLAlchemy Core, Psycopg 3, Alembic, PostgreSQL 18, py_webauthn, Docker Compose; the PWA is dependency-free ES modules. See [ADR-0001](docs/adr/0001-phase1-foundation.md) and [ADR-0008](docs/adr/0008-v1-application.md).
 
-**Stack:** Python 3.12, FastAPI, Uvicorn, pydantic-settings, SQLAlchemy Core (synchronous), Psycopg 3, Alembic, PostgreSQL 18, Docker Compose. Tests use pytest, httpx, and import-linter. Dependencies are locked with uv. The reasoning is in [ADR-0001](docs/adr/0001-phase1-foundation.md).
+## Known limits and external setup
 
-## Implemented capabilities
+AI-COS is an engineering prototype and must not be treated as production-ready.
 
-### Phase 1 — Foundation
-- Modular monolith skeleton: `apps/` transport layer, `core/` DDD-layered modules.
-- PostgreSQL with three database roles (`migrator`, `app`, `governance`) and enforced least privilege.
-- `GET /health/live` and `GET /health/ready` endpoints.
-- Alembic migration pipeline; API never runs migrations.
-- 9 import-linter contracts enforcing layer boundaries.
-- Acceptance test (`scripts/verify-phase1.sh`): 37 criteria covering roles, DB operations, network exposure, migration cycle, persistence.
-
-### Phase 2 — Model Router and Gateway
-- `core/model_router`: tier-based (`fast`/`reason`/`deep`) and capability-based routing, model registry (PostgreSQL-backed, `app` role SELECT only).
-- `apps/gateway`: DeepSeek adapter, execution pipeline with max-3-attempt retry and exponential backoff, per-provider circuit breaker (CLOSED → OPEN → HALF-OPEN), streaming support.
-- Structured output validation via JSON Schema (`jsonschema`).
-- `cost_ledger` table: append-only, records every charge and failed attempt, all arithmetic in `Decimal`.
-- `X-Internal-Secret` header authentication on all gateway routes.
-- UUIDv7 primary keys via `uuid6`.
-
-### Phase 3 — Governance Engine
-- `core/governance/domain`: frozen dataclasses for `Verdict`, `ApprovalRequest`, `Budget`, `EmergencyState`, `PolicyVersion`, `AuditEntry`; `PermissionLevel` (L0–L4), `Decision`, `ApprovalStatus`, `BudgetScope`, `EmergencyLevel` enumerations.
-- Deny-by-default policy evaluator: unknown tool → L4/deny; L4 tools always denied regardless of actor.
-- Approval lifecycle: `pending → approved → consumed` (or `rejected`/`expired`); single-use, expiring, payload-hash-bound (`SHA-256` of canonical JSON); code-generated risk summaries (no LLM involvement).
-- `ConsumeApproval` atomically verifies status, expiry, payload hash, and consumed state in a single DB UPDATE; raises if no row matched.
-- SHA-256 hash-chained, append-only `AuditLog` (`previous_row_hash` on every row; first row uses sentinel `sha256("")`).
-- `EmergencyState` check: Gateway blocks all requests if any active emergency state exists.
-- `GovernancePort` protocol: injected into `ExecutionPipeline`; called before every `execute()` and `stream()` call; `GovernanceDeniedError` is never retried.
-- Database role separation: `governance` role provisioned in `docker/postgres/ensure-roles.sh` and idempotent init script; `app` has zero access to all six governance tables.
-- 12 import-linter contracts (3 added for governance layering and framework-freedom).
-
-**Deferred in Phase 3 (schema supports, implementation is a stub or placeholder):**
-- WebAuthn passkey verification: `passkey_assertion_reference` column exists; actual WebAuthn challenge/response not implemented.
-- Git-backed policy storage: `SqlPolicyStore.load_policy()` returns a deny-all stub; `PolicyVersion` table exists.
-- `AuthorizedAsset`: deferred to the Cybersecurity phase.
-- `verdict.step_id` FK: column is nullable UUID; FK constraint deferred until the `Step` table exists.
-- Daily AuditLog chain verification and object-storage export: schema supports it; not scheduled.
-
-## Planned (not yet implemented)
-
-- **Orchestrator** — project registration, requirements analysis, department assignment.
-- **Worker** — job queue, lease, heartbeat, agent run loop.
-- **Runner** — isolated sandbox execution on a separate host.
-- **Workflow Engine** — data-defined execution of stages and gates.
-- **Agent Engine** — agent definitions, context building, model/tool loop.
-- **Memory Engine** — sourced knowledge storage, retrieval, and promotion.
-- **Initiative Engine** — scheduled and event-triggered work discovery.
-- **Evaluation Engine** — golden tasks and agent metrics.
-- **apps/web** — mobile-first PWA control panel (Emergency Stop, Approval, Inbox, Projects).
-- Additional model adapters: OpenAI, Anthropic, local models.
-- WebAuthn passkey authentication (full integration).
-- Git-backed governance policy storage.
-- `AuthorizedAsset` for Cybersecurity scope control.
-
-## Roadmap
-
-- **[Done] Phase 1:** Foundation — modular monolith skeleton, DB roles, health endpoints, acceptance test.
-- **[Done] Phase 2:** Model Router — provider abstraction, DeepSeek adapter, circuit breaker, cost ledger.
-- **[Done] Phase 3:** Governance Engine — deny-by-default policy, L0–L4, approval lifecycle, audit log.
-- **[Upcoming] Phase 4:** Workflow/Worker — job queue, run lifecycle, Step linkage.
-- **[Upcoming] Phase 5:** Agent Engine and Orchestrator.
-- **[Upcoming] Phase 6:** Web UI, WebAuthn, full policy storage.
-
-### Known limitations
-
-The following are explicit implementation gaps, not merely roadmap items. The repository is an engineering prototype and must not be treated as production-ready.
-
-- **Governance wiring is optional at the `ExecutionPipeline` constructor.** If the composition root creates the pipeline without a `GovernancePort`, the current `_check_governance()` implementation returns without checking policy or emergency state. The deployed composition must inject a real governance adapter; this is not yet enforced by a mandatory constructor contract.
-- **Audit-log concurrent append is not serialized.** The current writer reads the previous hash and inserts the next row in one database transaction, but that alone does not prevent two concurrent transactions from reading the same chain head and creating a fork. Serialize appends (for example, with a transaction-scoped advisory lock or a locked chain-head row) and add a concurrent-writer test before relying on the chain for production audit integrity.
-- `SqlPolicyStore.load_policy()` returns a deny-all stub; policy rules are not yet loaded from Git.
-- WebAuthn passkey verification is not implemented; `passkey_assertion_reference` is stored but never verified.
-- Budget reservation and hard-stop enforcement are not yet wired into the model-call pipeline.
-- No production deployment is defined. The `runtime` image is built and tested but not published.
-- There is no CI yet; test results come from local runs.
-- `run_id` and `step_id` in `cost_ledger` are nullable placeholders; populated once the Worker and Step table exist.
+- **Runner and GitHub are built but not live.** The signed Runner protocol, the sandbox and the GitHub delivery rules (L1 PR, L2 merge after independent review and green CI, L3 deploy of the exact approved commit) exist and are tested against mocks only; nothing in the running system calls them until the Runner has its own host and a GitHub App is registered. No code is executed in production; engineering work yields text.
+- **Model provider:** DeepSeek is the only adapter; it has not been exercised against the live API in this repository. Tool definitions may need the OpenAI-compatible `{"type": "function"}` wrapper (ADR-0007).
+- **Web Push is implemented but not verified with a real browser** (it needs an HTTPS origin). Quiet hours and the daily digest are not implemented.
+- **HTTPS and a domain** are needed for passkeys on a phone (reverse proxy, see above).
+- **Backups** are not automated: use `pg_dump` as the `postgres` user and test a restore.
+- Rate limits are per API process; run one API process. Budget reservations are not persisted (concurrent calls can overshoot a cap slightly).
+- Policy comes from a built-in baseline (`model_call`, `read_task_history` at L0, `approve_plan` at L3); Git-backed policy is not implemented.
+- Not built: Initiative and Evaluation engines, releases, artifact storage, schedules, per-agent pause, agent-version activation, command attachments, priority control.
+- There is no CI; test results come from local runs.
 
 ## Tests
-
-**Prerequisites: Python environment**
 
 ```bash
 python3 -m venv .tools/uv && .tools/uv/bin/pip install uv==0.13.6
 .tools/uv/bin/uv sync --frozen
-```
 
-**Unit tests and static checks**
-
-```bash
-.venv/bin/pytest                             # 158 unit tests
-.venv/bin/lint-imports --no-cache            # 12 import-boundary contracts
+.venv/bin/pytest                             # unit tests
+.venv/bin/lint-imports --no-cache            # import-boundary contracts
 .venv/bin/python scripts/check_licenses.py  # dependency licenses
 scripts/check_secrets.sh                    # pattern-based secret check
 ```
 
-**Integration tests (requires Docker)**
+Integration tests run against PostgreSQL with the real roles (stop the worker first, it would race them):
 
 ```bash
 sudo docker compose up -d --build --wait
 sudo docker compose exec -T api pytest -q -p no:cacheprovider tests/integration
 ```
 
-**Acceptance test**
+`tests/integration/test_v1_flow.py` drives the whole founder flow through the real API, gateway and worker code in one process: passkey enrolment with a software authenticator producing real WebAuthn signatures, a new project, analysis, a payload-bound plan approval, specialist work, manager review and completion, plus clarification, rejection, budget, emergency-stop and privilege cases. Only the model provider is scripted.
 
-```bash
-scripts/verify-phase1.sh    # 37 isolated criteria; needs sudo and running Docker daemon
-```
-
-`verify-phase1.sh` runs in an isolated `aicos-acceptance` Compose project with throwaway secrets. It does not read `.env` and does not touch development volumes. It covers role privileges, database outage and recovery, migration cycle, data persistence, network exposure, and runtime image contents.
-
-| Exit code | Meaning |
-|---|---|
-| `0` | All criteria passed |
-| `1` | At least one criterion failed |
-| `2` | Nothing failed, but at least one criterion could not be verified |
-
-The badge reflects the last recorded local run on 2026-11-03: 37 of 37 criteria passed. Unit test count reflects Phase 3 completion (158 tests).
+`scripts/verify-phase1.sh` is the isolated infrastructure acceptance test (needs `sudo`; exit `0` pass, `1` fail, `2` unverified).
 
 ## Migrations
 
-Migrations run in the `migrate` service as the `migrator` role. The API never runs them. Before migrations run, the `ensure_roles` service creates any missing database roles idempotently.
+Migrations run in the `migrate` service as the `migrator` role; no application process can run them.
 
 ```bash
 sudo docker compose run --rm migrate alembic current
@@ -240,7 +168,7 @@ sudo docker compose run --rm migrate alembic upgrade head
 sudo docker compose run --rm migrate alembic downgrade -1
 ```
 
-Current migration chain: `0001` (baseline) → `0002` (model_registry) → `0003` (cost_ledger) → `0004` (seed models) → `0005` (policy_version) → `0006` (verdict) → `0007` (approval) → `0008` (budget) → `0009` (emergency_state) → `0010` (audit_log) → `0011` (policy_version INSERT grant fix).
+The chain runs `0001` → `0042`; every migration has a downgrade.
 
 <details>
 <summary>Running the Docker daemon manually with systemd</summary>
@@ -267,13 +195,11 @@ systemctl is-active docker.service docker.socket containerd.service   # status
 
 | Document | Contents |
 |---|---|
-| [docs/architecture-and-requirements.md](docs/architecture-and-requirements.md) | Target architecture, trust boundaries, model routing, governance, and requirements |
-| [docs/data-model.md](docs/data-model.md) | Conceptual data model and open schema decisions |
+| [docs/architecture-and-requirements.md](docs/architecture-and-requirements.md) | Target architecture, trust boundaries and requirements, with implementation status |
+| [docs/data-model.md](docs/data-model.md) | Conceptual data model |
 | [docs/business-rules.md](docs/business-rules.md) | Workflows, permissions, governance and approval rules |
-| [docs/api-spec.md](docs/api-spec.md) | API requirements; most routes and schemas are still undefined |
-| [docs/adr/0001-phase1-foundation.md](docs/adr/0001-phase1-foundation.md) | Phase 1 stack and infrastructure decisions |
-| [docs/adr/0002-phase2-model-router.md](docs/adr/0002-phase2-model-router.md) | Phase 2 provider abstraction, retry, cost tracking decisions |
-| [docs/adr/0003-phase3-governance.md](docs/adr/0003-phase3-governance.md) | Phase 3 governance engine decisions |
+| [docs/api-spec.md](docs/api-spec.md) | API requirements and the implemented V1 interface |
+| [docs/adr/](docs/adr) | Decisions per phase; [ADR-0008](docs/adr/0008-v1-application.md) covers the V1 application |
 | [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code, which is used in this project's development |
 
 ## License

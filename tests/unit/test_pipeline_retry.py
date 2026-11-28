@@ -8,6 +8,7 @@ import pytest
 
 from apps.gateway.adapters.base import (
     CircuitBreakerOpenError,
+    ProviderNotConfiguredError,
     ProviderAuthError,
     ProviderRateLimitError,
     ProviderServerError,
@@ -21,6 +22,7 @@ from apps.gateway.execution.pipeline import (
 from core.contracts.model_router import ModelCallRequest, ModelCallResponse, UsageSummary
 from core.model_router.domain.models import ModelCapability, ModelSpec, ProviderTier
 from core.model_router.domain.streaming import StreamingEvent
+from tests.fakes import AllowAllGovernance
 
 
 def _spec(provider: str = "test") -> ModelSpec:
@@ -60,7 +62,9 @@ def _pipeline(adapter, config=None) -> ExecutionPipeline:
     cfg = config or ExecutionPipelineConfig(
         max_attempts=3, backoff_base_seconds=0.0
     )
-    return ExecutionPipeline(adapters={"test": adapter}, config=cfg)
+    return ExecutionPipeline(
+        adapters={"test": adapter}, governance=AllowAllGovernance(), config=cfg
+    )
 
 
 class TestRetryBehavior:
@@ -153,8 +157,8 @@ class TestRetryBehavior:
 
     def test_unknown_provider_raises(self) -> None:
         adapter = MagicMock()
-        p = ExecutionPipeline(adapters={"other": adapter})
-        with pytest.raises(ValueError, match="no adapter registered"):
+        p = ExecutionPipeline(adapters={"other": adapter}, governance=AllowAllGovernance())
+        with pytest.raises(ProviderNotConfiguredError, match="missing"):
             p.execute(_request(), _spec(provider="missing"))
 
 
@@ -166,7 +170,12 @@ class TestUsageRecording:
         from core.model_router.application.track_usage import TrackUsage
         track = TrackUsage(store)
         cfg = ExecutionPipelineConfig(max_attempts=3, backoff_base_seconds=0.0)
-        p = ExecutionPipeline(adapters={"test": adapter}, config=cfg, track_usage=track)
+        p = ExecutionPipeline(
+            adapters={"test": adapter},
+            governance=AllowAllGovernance(),
+            config=cfg,
+            track_usage=track,
+        )
         p.execute(_request(), _spec())
         assert store.record.call_count == 1
         record = store.record.call_args[0][0]
@@ -180,7 +189,12 @@ class TestUsageRecording:
         from core.model_router.application.track_usage import TrackUsage
         track = TrackUsage(store)
         cfg = ExecutionPipelineConfig(max_attempts=3, backoff_base_seconds=0.0)
-        p = ExecutionPipeline(adapters={"test": adapter}, config=cfg, track_usage=track)
+        p = ExecutionPipeline(
+            adapters={"test": adapter},
+            governance=AllowAllGovernance(),
+            config=cfg,
+            track_usage=track,
+        )
         with pytest.raises(ProviderValidationError):
             p.execute(_request(), _spec())
         record = store.record.call_args[0][0]

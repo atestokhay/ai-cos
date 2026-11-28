@@ -10,6 +10,9 @@ class IssueVerdict:
         self._policy_port = policy_port
         self._verdict_store = verdict_store
 
+    def granted_tools(self) -> dict[str, PermissionLevel]:
+        return self._policy_port.load_policy().granted_tools()
+
     def execute(self, ctx: ActionContext) -> GovernanceVerdict:
         policy = self._policy_port.load_policy()
         verdict = evaluate(ctx, policy)
@@ -22,4 +25,5 @@ class IssueVerdict:
                 verdict.decision == Decision.ALLOW
                 and verdict.permission_level == PermissionLevel.L3
             ),
+            verdict_id=verdict.id,
         )

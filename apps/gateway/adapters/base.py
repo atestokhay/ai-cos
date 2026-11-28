@@ -36,12 +36,21 @@ class ProviderClientError(ProviderError):
     """Other 4xx — not retried."""
 
 
+class ProviderNotConfiguredError(ProviderError):
+    """No adapter (or no credential) is configured for the model's provider."""
+
+
 class CircuitBreakerOpenError(ProviderError):
     """Request rejected because the circuit breaker is open."""
 
 
 class GovernanceDeniedError(Exception):
     """Request rejected by the governance engine. Never retried (business-rules §6.3)."""
+
+
+class BudgetExceededError(GovernanceDeniedError):
+    """Reserving the call's worst-case cost would exceed a budget cap. Raised
+    before any provider call and never retried (business-rules §10)."""
 
 
 class BaseProviderAdapter(ABC):

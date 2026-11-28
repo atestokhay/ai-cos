@@ -1,5 +1,7 @@
 """Cross-boundary DTOs and shared enumerations for governance contracts."""
 
+import uuid
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -55,9 +57,34 @@ class GovernanceVerdict(BaseModel):
     model_config = {"frozen": True}
 
     decision: Decision
+    # Id of the persisted verdict row; an approval request references it.
     permission_level: PermissionLevel
     reason: str
     approval_required: bool
+    verdict_id: uuid.UUID | None = None
+
+
+class BudgetCheckRequest(BaseModel):
+    """Worst-case cost to reserve, and the scope ids the call belongs to.
+
+    A scope absent from scope_ids is not checked.
+    """
+
+    model_config = {"frozen": True}
+
+    worst_case_cost: Decimal
+    scope_ids: dict[BudgetScope, str]
+
+
+class BudgetVerdict(BaseModel):
+    """allowed is False when reserving the cost would exceed a scope's cap."""
+
+    model_config = {"frozen": True}
+
+    allowed: bool
+    scope: BudgetScope | None = None
+    scope_id: str | None = None
+    reason: str = ""
 
 
 class EmergencyStateDTO(BaseModel):

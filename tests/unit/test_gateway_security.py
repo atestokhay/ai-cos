@@ -11,6 +11,7 @@ from apps.gateway.execution.pipeline import ExecutionPipeline, ExecutionPipeline
 from apps.gateway.main import create_app
 from core.contracts.model_router import ModelCallResponse, UsageSummary
 from core.model_router.domain.models import ModelCapability, ModelSpec, ProviderTier
+from tests.fakes import AllowAllGovernance
 
 _SECRET = "s3cur3-internal-s3cr3t-XYZ"  # secret-scan: allow
 _API_KEY = "sk-fake-deepseek-key-for-tests"  # secret-scan: allow
@@ -50,13 +51,16 @@ def _client() -> TestClient:
     adapter = MagicMock()
     adapter.execute.return_value = _mock_response()
     cfg = ExecutionPipelineConfig(max_attempts=1, backoff_base_seconds=0.0)
-    pipeline = ExecutionPipeline(adapters={"deepseek": adapter}, config=cfg)
+    pipeline = ExecutionPipeline(
+        adapters={"deepseek": adapter}, governance=AllowAllGovernance(), config=cfg
+    )
     app = create_app(
         internal_secret=_SECRET,
         deepseek_api_key=_API_KEY,
         deepseek_base_url="http://mock",
         deepseek_timeout=5.0,
         registry=registry,
+        governance=AllowAllGovernance(),
     )
     app.state.pipeline = pipeline
     return TestClient(app, raise_server_exceptions=True)
@@ -102,13 +106,16 @@ class TestSecretIsolationInLogs:
         adapter = MagicMock()
         adapter.execute.side_effect = ProviderValidationError("bad schema")
         cfg = ExecutionPipelineConfig(max_attempts=1, backoff_base_seconds=0.0)
-        pipeline = ExecutionPipeline(adapters={"deepseek": adapter}, config=cfg)
+        pipeline = ExecutionPipeline(
+        adapters={"deepseek": adapter}, governance=AllowAllGovernance(), config=cfg
+    )
         app = create_app(
             internal_secret=_SECRET,
             deepseek_api_key=_API_KEY,
             deepseek_base_url="http://mock",
             deepseek_timeout=5.0,
             registry=registry,
+        governance=AllowAllGovernance(),
         )
         app.state.pipeline = pipeline
         client = TestClient(app, raise_server_exceptions=False)

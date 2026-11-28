@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from core.contracts.model_router import ModelCallRequest, ModelCallResponse
 from core.model_router.application.route_request import RouteRequest
+from core.model_router.domain.models import ModelCapability, ProviderTier
 
 _log = logging.getLogger(__name__)
 
@@ -25,11 +26,26 @@ def _check_auth(request: Request, x_internal_secret: str | None) -> None:
 
 def _resolve_spec(request: Request, call_request: ModelCallRequest):
     route: RouteRequest = request.app.state.route_request
-    candidates = route(call_request)
+    tier = None
+    if not call_request.model_id and call_request.tier:
+        try:
+            tier = ProviderTier(call_request.tier)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"unknown tier '{call_request.tier}'",
+            ) from None
+    required = (
+        frozenset({ModelCapability.TOOL_CALLING}) if call_request.tools else frozenset()
+    )
+    candidates = route(call_request, required_capabilities=required, tier=tier)
     if not candidates:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"no enabled model found for model_id='{call_request.model_id}'",
+            detail=(
+                f"no enabled model found for model_id='{call_request.model_id}' "
+                f"tier='{call_request.tier}'"
+            ),
         )
     return candidates[0]
 

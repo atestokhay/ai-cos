@@ -8,19 +8,25 @@
 |---|---|---|
 | Phase 1 | Modular monolith skeleton, PostgreSQL roles, health endpoints, Alembic, acceptance test | **Complete** |
 | Phase 2 | Model Router, Gateway, DeepSeek adapter, circuit breaker, Cost Ledger | **Complete** |
-| Phase 3 | Governance Engine — policy evaluation, approval lifecycle, EmergencyState, AuditLog, Budget | **Complete** (deferred items noted in §13) |
-| Phase 4+ | Worker, job queue, Step/Run tables, Workflow Engine | Planned |
-| Phase 5+ | Agent Engine, Orchestrator | Planned |
-| Phase 6+ | Web UI (PWA), WebAuthn, Git-backed policy storage | Planned |
+| Phase 3 | Governance Engine — policy evaluation, approval lifecycle, EmergencyState, AuditLog, Budget | **Complete** |
+| Phase 4 | Task queue, worker, Workflow Engine (ADR-0004, ADR-0006) | **Complete** |
+| Phase 5 | Agent Engine, Tool Registry (ADR-0007) | **Complete** |
+| V1 application | Orchestrator, identity (WebAuthn), founder API, gateway founder routes, Memory Engine, events/SSE, PWA (ADR-0008) | **Implemented**; not verified on real devices or a live provider |
+| Overnight 2026-11-21 | Web Push (5 categories), WebAuthn RP validation, DeepSeek tool format, scoped credentials, Runner protocol and sandbox (test-only), GitHub integration (mocked) | See ADR-0008 "Overnight" for what is verified |
+| Later | Runner on its own host in production, live GitHub App, releases, Initiative and Evaluation engines, Git-backed policy | Not implemented |
 
 ### Currently deployed components
 
 ```
-apps/api      — health endpoints only
-apps/gateway  — model execution + governance admission
+apps/api      — founder API (passkeys, commands, read models, SSE, governance proxy) and the PWA
+apps/web      — static PWA served by apps/api
+apps/gateway  — governance, model routing, tools, founder governance routes, approval requests
+apps/worker   — job queue worker running the Orchestrator, analyses, agent and review runs
 ```
 
-All other deployable components listed in §3.2 (`apps/worker`, `apps/runner`, `apps/web`) are planned, not implemented.
+`apps/runner` (§3.2, §4.2) is not implemented: no generated code is executed anywhere. Logical packages from §3.2 that exist: `core/orchestrator`, `core/workflow_engine`, `core/agent_engine`, `core/model_router`, `core/governance`, `core/memory_engine`, `core/contracts`, plus `core/identity`, `core/task_queue`, `core/tool_registry`. Not present: `core/initiative_engine`, `core/projects` (its responsibilities are in `core/orchestrator`), `core/event_system` (events are written by each store; SSE is in the API), `core/evaluation_engine`.
+
+The database roles are `migrator`, `app`, `worker` and `governance`; the `reporting` role in §4.1 is not created.
 
 ### Current ASCII architecture
 
@@ -201,6 +207,7 @@ Logical core packages:
 | PostgreSQL credentials | Core server process environments | The relevant DB role; governance role for the gateway only |
 | Model provider API key | Gateway environment | Gateway |
 | GitHub App private key | Gateway | Gateway; issues short-lived installation tokens |
+| Company and product account credentials (e-mail sending, hosting API, …) | Gateway (`core/credentials`, file mounted only into the gateway) | Gateway adapters, per scope; every use audited |
 | Runner request-signing key | Gateway | The Runner holds only the verification public key |
 | Passkey | Public key in the DB | Private key only on the founder's device |
 | Backup encryption key | Backup job and the founder's offline copy | Backup process |
@@ -349,7 +356,7 @@ Governance is not an agent. It is a code-enforced control layer outside the agen
 
 ### 12.2 Admission check sequence
 
-> **Composition-root requirement:** `ExecutionPipeline` currently accepts `governance=None`; in that configuration its admission check is skipped. Every real gateway instance must inject a concrete `GovernancePort`. Making this dependency mandatory and testing the production composition is still required before production use.
+> **Composition-root requirement (enforced):** `ExecutionPipeline` and `create_app` require a `GovernancePort`; constructing either without one fails. `tests/unit/test_gateway_wiring.py` checks this and that the production composition wires the real governance stack.
 
 ```
 execute() / stream()
@@ -399,17 +406,15 @@ Unknown tool → L4/deny. L4 → always deny regardless of actor.
 - **No batch L3.** `RequestApproval.execute()` raises `ValueError` if `payload` is a list.
 - **No pre-approved automations in V1.** Every L3 action requires a fresh `ApprovalRequest`.
 
-**Deferred:** WebAuthn passkey verification. The `passkey_assertion_reference` column exists in the `approval` table and the passkey challenge is designed to be bound to `request_id + payload_hash`, but the actual WebAuthn challenge/response flow is not implemented. The current stub accepts a `None` reference.
+**Passkey step-up (implemented in V1, ADR-0008):** the gateway verifies a WebAuthn assertion whose challenge binds the approval id and payload hash before an approval is recorded.
 
-### 12.5 AuditLog hash chain (implemented with a concurrency limitation)
+### 12.5 AuditLog hash chain (implemented)
 
-Each row stores `previous_row_hash`, derived from the preceding row's canonical fields. The first row uses the SHA-256 hash of the empty string as a sentinel. The current writer performs the read of the previous hash and the insert in one `engine.begin()` transaction; the database role has no `UPDATE` or `DELETE` grant on `audit_log`.
-
-**Important limitation:** a transaction does not by itself serialize concurrent appends. Two transactions may read the same latest row before either inserts, creating two rows with the same predecessor and therefore a fork. The current implementation does not yet acquire a chain-wide lock or otherwise serialize writers. Until a transaction-scoped advisory lock or locked chain-head record is implemented and concurrent-writer tests pass, the hash chain must not be described or relied upon as concurrency-safe production audit integrity.
+Each row stores `previous_row_hash`, derived from the preceding row's canonical fields. The first row uses the SHA-256 hash of the empty string as a sentinel. Writers take a transaction-scoped advisory lock (`pg_advisory_xact_lock`) before reading the previous hash, so concurrent appends cannot fork the chain (`tests/integration/test_budget.py::test_concurrent_appends_do_not_fork_the_chain`). The database role has no `UPDATE` or `DELETE` grant on `audit_log`.
 
 A hash chain also does not prevent an actor with sufficient database privileges from rewriting the entire chain. Production-grade tamper evidence requires tightly controlled write access plus independent verification and external anchoring of chain heads.
 
-Deferred: append serialization, concurrent-writer tests, daily chain verification and export of the chain head to independent object storage.
+Deferred: daily chain verification and export of the chain head to independent object storage.
 
 ### 12.6 EmergencyState (implemented)
 

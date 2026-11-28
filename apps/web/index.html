@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#1f3a5f">
+  <title>AI-COS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#/today">AI-COS</a>
+    <button id="stop-button" class="btn stop" type="button" hidden>Emergency stop</button>
+  </header>
+  <div id="emergency-banner" class="emergency" role="alert" hidden></div>
+  <div id="offline-banner" class="offline" role="status" hidden>Offline — you can read cached screens; nothing is sent until you reconnect.</div>
+  <div class="layout">
+    <aside class="side" aria-label="More">
+      <nav id="side-more"></nav>
+    </aside>
+    <main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
+  </div>
+  <nav id="nav" class="tabbar" aria-label="Main"></nav>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

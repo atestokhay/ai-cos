@@ -20,6 +20,7 @@ from apps.gateway.execution.streaming import parse_sse_line
 from core.contracts.model_router import (
     ModelCallRequest,
     ModelCallResponse,
+    ToolDefinition,
     UsageSummary,
 )
 from core.model_router.domain.models import ModelSpec
@@ -55,7 +56,7 @@ def _build_payload(request: ModelCallRequest, spec: ModelSpec, stream: bool) -> 
     if request.temperature is not None:
         payload["temperature"] = request.temperature
     if request.tools:
-        payload["tools"] = [t.model_dump() for t in request.tools]
+        payload["tools"] = [_tool_payload(t) for t in request.tools]
         payload["tool_choice"] = "auto"
     if request.response_schema is not None:
         payload["response_format"] = {
@@ -65,6 +66,24 @@ def _build_payload(request: ModelCallRequest, spec: ModelSpec, stream: bool) -> 
     if stream:
         payload["stream_options"] = {"include_usage": True}
     return payload
+
+
+# A function without declared parameters still needs an object schema.
+_NO_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {}}
+
+
+def _tool_payload(tool: ToolDefinition) -> dict[str, Any]:
+    """OpenAI-compatible function tool, the format DeepSeek's chat API takes
+    (ADR-0007 known limit: the flat {name, description, parameters} form was
+    sent before)."""
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.parameters or _NO_PARAMETERS,
+        },
+    }
 
 
 def _parse_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -122,7 +141,8 @@ class DeepSeekAdapter(BaseProviderAdapter):
                 ) from exc
 
         return ModelCallResponse(
-            model_id=request.model_id,
+            # The spec's id: request.model_id is empty when the tier chose the model.
+            model_id=spec.model_id,
             provider=spec.provider,
             provider_model_id=spec.provider_model_id,
             content=content,

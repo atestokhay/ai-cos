@@ -106,6 +106,8 @@ row 0: { ..., previous_row_hash = SHA-256("") }   # sentinel
 
 `ExecutionPipeline` currently accepts an optional `GovernancePort`. If constructed with `governance=None`, the admission check is skipped. The gateway composition root must always inject the concrete governance adapter. A mandatory dependency and a production-composition test remain outstanding.
 
+**Update (later phases):** both limitations above are resolved. Audit appends take a transaction-scoped advisory lock and are covered by concurrent-writer integration tests; `GovernancePort` is a required constructor argument, checked by `tests/unit/test_gateway_wiring.py`. External anchoring of the chain head is still deferred.
+
 ### 9. EmergencyState
 
 `emergency_state` is read-only for the `governance` role. Any uncleared row blocks the pipeline. Three levels: `agent_quarantine`, `department_pause`, `company_wide_stop`.
@@ -143,16 +145,16 @@ layers = ["health | model_router | governance", "contracts | foundation"]
 The following controls are required before governance data is used in production decisions:
 
 1. **WebAuthn passkey verification** — `passkey_assertion_reference` is stored; the actual challenge/response flow is not implemented. The challenge must be bound to `request_id + payload_hash`. Full WebAuthn integration is deferred.
-2. **Git-backed policy storage** — `SqlPolicyStore.load_policy()` returns a deny-all stub in Phase 3. Real policy rules must be loaded from a Git-versioned policy file before governance can allow any action other than the hardcoded model_call path.
+2. **Git-backed policy storage** — `SqlPolicyStore.load_policy()` returned a deny-all stub in Phase 3; since ADR-0005 it returns a built-in baseline allowing only `model_call`. Real policy rules must be loaded from a Git-versioned policy file before governance can allow any action other than the hardcoded model_call path.
 3. **Daily AuditLog chain verification** — the schema supports it (`previous_row_hash` on every row); the scheduled verification and object-storage export are not implemented.
 
 ## Deferred
 
 - **WebAuthn passkey verification.** See above. Schema (`passkey_assertion_reference`) is in place.
-- **Git-backed policy storage.** `SqlPolicyStore.load_policy()` is a stub returning deny-all. Deferred to the phase that introduces policy file management.
+- **Git-backed policy storage.** `SqlPolicyStore.load_policy()` is a stub (baseline rule only, see ADR-0005). Deferred to the phase that introduces policy file management.
 - **`AuthorizedAsset`.** Limits security testing scope; deferred to the Cybersecurity phase.
 - **`verdict.step_id` FK constraint.** Column exists (nullable UUID); FK deferred until `step` table exists (Phase 4+).
 - **Daily AuditLog chain verification and object-storage export.** Schema supports it.
 - **Worker/Runner `GovernancePort` integration.** The `GovernancePort` Protocol and `ActionContext`/`GovernanceVerdict` DTOs in `core/contracts/governance.py` are designed to be reused when Worker and Runner are implemented.
 - **`reporting` DB role.** Still deferred per ADR-0001.
-- **Budget enforcement at model-call time.** `SqlBudgetStore` reads budget records; the reservation and hard-stop logic (cost reserved before every model call, 50%/80%/100% thresholds) is not yet wired into the pipeline.
+- ~~**Budget enforcement at model-call time.**~~ Implemented; see [ADR-0005](0005-phase3-gap-closure.md).

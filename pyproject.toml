@@ -14,6 +14,8 @@ dependencies = [
     "sqlalchemy==2.1.6",
     "uvicorn==0.54.0",
     "uuid6==2024.1.12",
+    "webauthn==3.0.1",
+    "http-ece==1.2.1",
 ]
 
 [dependency-groups]
@@ -46,7 +48,13 @@ name = "core package layering (a new core package must be placed here)"
 type = "layers"
 containers = ["core"]
 exhaustive = true
-layers = ["health | model_router | governance", "contracts | foundation"]
+layers = [
+    "orchestrator",
+    "agent_engine",
+    "workflow_engine",
+    "health | model_router | governance | task_queue | tool_registry | identity | memory_engine | notifications | credentials | runner_protocol | delivery",
+    "contracts | foundation",
+]
 
 [[tool.importlinter.contracts]]
 name = "health module layering"
@@ -113,3 +121,206 @@ name = "gateway routes must not reach governance infrastructure"
 type = "forbidden"
 source_modules = ["apps.gateway.routes"]
 forbidden_modules = ["core.governance.infrastructure"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue module layering"
+type = "layers"
+containers = ["core.task_queue"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.task_queue.domain",
+    "core.task_queue.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "task_queue must not depend on apps"
+type = "forbidden"
+source_modules = ["core.task_queue"]
+forbidden_modules = ["apps"]
+
+[[tool.importlinter.contracts]]
+name = "worker makes no policy decisions and holds no gateway code"
+type = "forbidden"
+source_modules = ["apps.worker"]
+forbidden_modules = ["core.governance", "core.model_router", "apps.gateway", "apps.api"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine module layering"
+type = "layers"
+containers = ["core.workflow_engine"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.workflow_engine.domain",
+    "core.workflow_engine.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "workflow_engine reaches the queue only through task_queue, never governance or the model router"
+type = "forbidden"
+source_modules = ["core.workflow_engine"]
+forbidden_modules = ["core.governance", "core.model_router", "core.health", "apps"]
+
+[[tool.importlinter.contracts]]
+name = "tool_registry module layering"
+type = "layers"
+containers = ["core.tool_registry"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "tool_registry domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.tool_registry.domain",
+    "core.tool_registry.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "agent_engine module layering"
+type = "layers"
+containers = ["core.agent_engine"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "agent_engine domain and application stay framework free"
+type = "forbidden"
+source_modules = [
+    "core.agent_engine.domain",
+    "core.agent_engine.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "agent_engine reaches models and tools only through the gateway port"
+type = "forbidden"
+source_modules = ["core.agent_engine"]
+forbidden_modules = [
+    "core.governance",
+    "core.model_router",
+    "core.tool_registry",
+    "apps",
+]
+
+[[tool.importlinter.contracts]]
+name = "identity module layering"
+type = "layers"
+containers = ["core.identity"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "identity domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.identity.domain", "core.identity.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "webauthn"]
+
+[[tool.importlinter.contracts]]
+name = "memory_engine module layering"
+type = "layers"
+containers = ["core.memory_engine"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "memory_engine domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.memory_engine.domain", "core.memory_engine.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator module layering"
+type = "layers"
+containers = ["core.orchestrator"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.orchestrator.domain", "core.orchestrator.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "orchestrator reaches models, tools and approvals only through the gateway port"
+type = "forbidden"
+source_modules = ["core.orchestrator"]
+forbidden_modules = ["core.governance", "core.model_router", "core.tool_registry", "apps"]
+
+[[tool.importlinter.contracts]]
+name = "the API holds no gateway, governance or model code"
+type = "forbidden"
+source_modules = ["apps.api"]
+forbidden_modules = ["apps.gateway", "apps.worker", "core.governance", "core.model_router", "core.tool_registry"]
+
+[[tool.importlinter.contracts]]
+name = "notifications module layering"
+type = "layers"
+containers = ["core.notifications"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "notifications domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.notifications.domain", "core.notifications.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "http_ece", "cryptography"]
+
+[[tool.importlinter.contracts]]
+name = "credentials module layering"
+type = "layers"
+containers = ["core.credentials"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "credentials domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.credentials.domain", "core.credentials.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "account credentials are reachable only from the gateway (architecture 4.3)"
+type = "forbidden"
+source_modules = ["apps.api", "apps.worker", "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue"]
+forbidden_modules = ["core.credentials"]
+
+[[tool.importlinter.contracts]]
+name = "runner_protocol module layering"
+type = "layers"
+containers = ["core.runner_protocol"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "runner_protocol domain stays framework and crypto free"
+type = "forbidden"
+source_modules = ["core.runner_protocol.domain", "core.runner_protocol.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "cryptography"]
+
+[[tool.importlinter.contracts]]
+name = "the Runner holds no database, secrets or control-plane code (architecture 4.2)"
+type = "forbidden"
+source_modules = ["apps.runner"]
+forbidden_modules = [
+    "sqlalchemy", "psycopg", "httpx",
+    "apps.api", "apps.gateway", "apps.worker",
+    "core.foundation", "core.governance", "core.credentials", "core.identity",
+    "core.orchestrator", "core.agent_engine", "core.workflow_engine", "core.task_queue",
+    "core.memory_engine", "core.notifications", "core.model_router", "core.tool_registry",
+]
+
+[[tool.importlinter.contracts]]
+name = "delivery module layering"
+type = "layers"
+containers = ["core.delivery"]
+layers = ["infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "delivery domain and application stay framework free"
+type = "forbidden"
+source_modules = ["core.delivery.domain", "core.delivery.application"]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "psycopg", "httpx", "cryptography"]

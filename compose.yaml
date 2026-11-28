@@ -1,4 +1,7 @@
-# Development environment only. Production deployment is not defined.
+# Single-host deployment of the control plane: PostgreSQL, migrations, API
+# (serving the PWA), gateway and — with `--profile worker` — the worker.
+# See README "Run AI-COS". Put a TLS-terminating reverse proxy in front of the
+# API for anything other than http://localhost (passkeys need HTTPS).
 # Secrets are passed to each service by name, so no service sees another's credential.
 name: aicos-dev
 
@@ -12,6 +15,7 @@ services:
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     volumes:
       # PostgreSQL 18 images keep data in a versioned directory below this path.
       - pgdata:/var/lib/postgresql
@@ -36,8 +40,14 @@ services:
       POSTGRES_DB: aicos
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     volumes:
       - ./docker/postgres/ensure-roles.sh:/scripts/ensure-roles.sh:ro
+    tmpfs:
+      # Prevents the postgres image's VOLUME /var/lib/postgresql/data
+      # instruction from creating an orphaned anonymous volume; this
+      # container uses only the psql client and never starts a server.
+      - /var/lib/postgresql/data
     depends_on:
       db:
         condition: service_healthy
@@ -78,6 +88,12 @@ services:
       # Exposed for integration tests only. The runtime process uses only DB_PASSWORD above.
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
       GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
+      # The PWA's origin; passkeys are bound to it.
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:8000}
+      # The API holds no gateway secret: it forwards the founder's own session.
+      GATEWAY_URL: http://gateway:8100
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
@@ -89,6 +105,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      gateway:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -99,6 +117,94 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    networks:
+      - backend
+
+  worker:
+    # Opt-in (`--profile worker`): a running worker claims queued jobs, which
+    # would race the integration tests that drive the queue themselves.
+    profiles: ["worker"]
+    build:
+      context: .
+      target: runtime
+    command: ["python", "-m", "apps.worker.main"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: aicos
+      DB_USER: worker
+      DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
+      # Second identity, used only to enqueue the jobs of dispatched tasks.
+      ENQUEUE_DB_USER: app
+      ENQUEUE_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      # `agent` runs the Orchestrator and the pinned agents through the gateway;
+      # `stub` simulates jobs without any model call (tests only).
+      WORKER_EXECUTOR: ${WORKER_EXECUTOR:-agent}
+      GATEWAY_URL: http://gateway:8100
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?set in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_healthy
+    networks:
+      - backend
+
+  gateway:
+    # The only process that holds provider credentials and the governance
+    # database identity. It publishes no port; only the backend network
+    # reaches it. Without DEEPSEEK_API_KEY it still serves approvals, budgets
+    # and the emergency stop; model calls fail with provider_not_configured.
+    build:
+      context: .
+      target: runtime
+    command:
+      - uvicorn
+      - --factory
+      - apps.gateway.asgi:create_app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8100"
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: aicos
+      DB_USER: app
+      DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      GOVERNANCE_DB_PASSWORD: ${GOVERNANCE_DB_PASSWORD:?set in .env}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?set in .env}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Web Push: `python -m apps.gateway.admin vapid-keys`; empty = push off.
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Company/product account credentials (README "Connected accounts").
+      AICOS_CREDENTIALS_FILE: /run/aicos/credentials.json
+      # Must match the API: the gateway verifies approval passkeys itself.
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:8000}
+    volumes:
+      # Only the gateway mounts the credentials directory (architecture §4.3).
+      - ${AICOS_CREDENTIALS_DIR:-./secrets}:/run/aicos:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/live', timeout=3)
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - backend
 

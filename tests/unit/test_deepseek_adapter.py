@@ -103,6 +103,34 @@ class TestExecute:
         assert response.tool_calls[0]["function"]["name"] == "search"
         assert response.tool_calls[0]["function"]["arguments"] == '{"q": "test"}'
 
+    def test_tools_are_sent_as_openai_function_tools(self) -> None:
+        sent = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(req.content))
+            return httpx.Response(200, content=json.dumps(_success_response_body("ok")).encode())
+
+        adapter = _adapter(httpx.MockTransport(handler))
+        schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+        req = ModelCallRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[
+                ToolDefinition(name="read_task_history", description="history", parameters=schema),
+                ToolDefinition(name="ping", description="no arguments", parameters={}),
+            ],
+        )
+        response = adapter.execute(req, _spec())
+        assert sent[0]["tools"] == [
+            {"type": "function", "function": {
+                "name": "read_task_history", "description": "history", "parameters": schema}},
+            {"type": "function", "function": {
+                "name": "ping", "description": "no arguments",
+                "parameters": {"type": "object", "properties": {}}}},
+        ]
+        assert sent[0]["tool_choice"] == "auto"
+        # Chosen by tier: the response names the spec, not the empty request id.
+        assert response.model_id == "deepseek-chat-v3"
+
     def test_structured_output_valid_json_passes(self) -> None:
         body = json.dumps(_success_response_body('{"result": 42}')).encode()
         transport = httpx.MockTransport(

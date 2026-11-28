@@ -1,0 +1,13 @@
+{
+  "name": "AI-COS",
+  "short_name": "AI-COS",
+  "description": "The founder's control panel for AI-COS.",
+  "start_url": "/#/today",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#1f3a5f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

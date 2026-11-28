@@ -1,6 +1,6 @@
 # AI-COS V1 — API Specification
 
-> **Scope limit:** This document defines the API's responsibilities, some interactions and its security requirements. It does not define a complete REST endpoint inventory, HTTP methods and paths, or JSON request and response schemas. Defined contract requirements are therefore kept separate from endpoints that still need design. Undefined routes are not presented as a final API.
+> **Scope:** Sections 1–9 state the API's requirements. Section 10 records the V1 interface that implements them (routes, error format, live updates); its design decisions are in [ADR-0008](adr/0008-v1-application.md). Where §6–7 say "design required", §10 is the current design.
 
 ## 1. API responsibilities
 
@@ -280,3 +280,42 @@ These must be designed as versioned typed schemas under `core/contracts`. Only c
 - [ ] The API carries no worker or gateway secrets.
 - [ ] Task state is updated only by the runtime.
 - [ ] The error schema, status mapping and endpoint contracts are defined in `core/contracts` before implementation.
+
+## 10. Implemented V1 interface
+
+Request bodies are typed in `core/contracts/api.py` and `core/contracts/approvals.py`; read models are in `apps/api/read_models.py`. All routes below `/api` except `/api/auth/state`, `/api/auth/setup`, `/api/auth/recovery` and `/api/auth/login/*` need a full-scope session; every POST/PUT needs an allowed `Origin` and, with a session, `X-CSRF-Token`.
+
+### 10.1 Error response
+
+`{"error": "<code>", "detail": "<text>", "request_id": "<hex>"}`; `X-Request-ID` on every response. Codes and statuses: `unauthenticated` 401; `forbidden` 403 (scope, CSRF, origin); `step_up_required` 403; `not_found` 404; `conflict` / `action_rejected` / `approval_not_consumable` 409; `validation_failed` 422; `rate_limited` 429 with `Retry-After`; `gateway_unavailable`, `provider_not_configured`, `provider_unavailable` 503; `internal_error` 500 (details only in the server log under the request id). Defined in `core/contracts/errors.py`.
+
+### 10.2 Routes
+
+| Area | Routes |
+|---|---|
+| Authentication | `GET /api/auth/state`; `POST /api/auth/setup`, `/recovery`, `/login/options`, `/login/finish`, `/logout`, `/step-up/options`, `/register/options`, `/register/finish`, `/recovery-codes`; `GET /api/auth/passkeys`, `POST /api/auth/passkeys/{id}/revoke`; `GET /api/auth/sessions`, `POST /api/auth/sessions/{id}/revoke` |
+| Commands | `POST /api/projects` (new specification), `/api/projects/{id}/amendments`, `/api/clarifications/{id}/answer`, `/api/questions`, `/api/control` (task cancel/retry/note/accept/request_changes; project pause/resume/cancel; department pause/resume); `GET /api/commands` |
+| Projects | `GET /api/projects`, `/api/projects/{id}` (status, specs, plans, requirement ledger, clarifications, tasks, cost, evidence, timeline), `/api/projects/{id}/specs/{n}` (text, hash, diff) |
+| Tasks | `GET /api/tasks`, `/api/tasks/{id}` (records, evidence, requirements, dependencies, jobs, runs, redacted steps, cost) |
+| Inbox / Today | `GET /api/inbox`, `/api/overview` |
+| Approvals | `GET /api/approvals`, `/api/approvals/{id}`; `POST /api/approvals/{id}/step-up`, `/approve` (passkey assertion), `/reject` (reason → note) |
+| Budget / usage | `GET /api/budgets`, `/api/usage`, `/api/providers`, `/api/models`; `POST /api/budgets/step-up`, `PUT /api/budgets` |
+| Emergency stop | `GET /api/emergency`; `POST /api/emergency/stop`, `/resume/step-up`, `/resume` |
+| Audit | `GET /api/audit?q=`, `/api/audit/verify`, `/api/verdicts`, `/api/policy` |
+| Company | `GET /api/company` |
+| Memory | `GET /api/memory?status=`; `POST /api/memory`, `/api/memory/{id}/review` |
+| System | `GET /api/system`, `/api/events?after=` |
+| Live updates | `GET /api/events/stream` (SSE) |
+| Web Push | `GET /api/push/config` (VAPID public key, categories); `GET/POST /api/push/subscriptions`; `POST /api/push/subscriptions/{id}` (categories), `/{id}/revoke`; `POST /api/push/test` |
+
+### 10.3 Live updates
+
+SSE messages are `id: <event id>` plus `data: {"id", "type", "subject", "payload", "created_at"}`; reconnects resume from `Last-Event-ID`. Event types include `task.state_changed`, `task.created`, `project.status_changed`, `plan.proposed`, `plan.awaiting_approval`, `plan.applied`, `plan.rejected`, `approval.requested`, `clarification.requested`, `spec.versioned`, `command.received`, `command.processed`, `command.rejected`, `project.completed`, `department.paused`, `department.resumed`. A `{"type": "session.expired"}` message ends the stream when the session ends.
+
+### 10.4 Not implemented
+
+Push quiet hours and the daily digest, command attachments, the priority control command, report library (weekly digest, security report), releases, and the autonomy lease check-in.
+
+### 10.5 Web Push
+
+Categories: `approval` (an ApprovalRequest is created), `blocked` (a Blocked record moves a task to `blocked`, or a review exhausts the revision rounds), `budget` (a 50/80/100% budget threshold of 80% or more is crossed), `health` (the gateway's readiness check changes state), `completion` (a review moves a task to `accepted`). Payload, encrypted with RFC 8291 aes128gcm: `{"category", "title", "body", "url", "tag"}` where `url` is an in-app route; no project content. VAPID (RFC 8292) with the key in the gateway only. Subscriptions are accepted only for the browsers' push services (FCM, Mozilla, Apple, Windows). Real delivery is not yet verified (no HTTPS origin).

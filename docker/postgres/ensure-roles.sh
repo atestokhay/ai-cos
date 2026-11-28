@@ -10,6 +10,7 @@ set -eu
 : "${POSTGRES_DB:?}"
 : "${POSTGRES_PASSWORD:?}"
 : "${GOVERNANCE_DB_PASSWORD:?}"
+: "${WORKER_DB_PASSWORD:?}"
 
 export PGPASSWORD="$POSTGRES_PASSWORD"
 
@@ -21,6 +22,7 @@ psql \
     --no-psqlrc \
     <<'SQL'
 \getenv governance_password GOVERNANCE_DB_PASSWORD
+\getenv worker_password WORKER_DB_PASSWORD
 
 -- Check whether governance role already exists before attempting to create it.
 SELECT NOT EXISTS (
@@ -34,5 +36,19 @@ CREATE ROLE governance
 
 GRANT CONNECT ON DATABASE aicos TO governance;
 GRANT USAGE ON SCHEMA public TO governance;
+\endif
+
+-- Check whether worker role already exists before attempting to create it.
+SELECT NOT EXISTS (
+    SELECT FROM pg_roles WHERE rolname = 'worker'
+) AS needs_create \gset
+
+\if :needs_create
+CREATE ROLE worker
+    LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+    PASSWORD :'worker_password'; -- secret-scan: allow (psql variable)
+
+GRANT CONNECT ON DATABASE aicos TO worker;
+GRANT USAGE ON SCHEMA public TO worker;
 \endif
 SQL
