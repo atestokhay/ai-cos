@@ -356,6 +356,8 @@ Governance is not an agent. It is a code-enforced control layer outside the agen
 
 ### 12.2 Admission check sequence
 
+> **Composition-root requirement (enforced):** `ExecutionPipeline` and `create_app` require a `GovernancePort`; constructing either without one fails. `tests/unit/test_gateway_wiring.py` checks this and that the production composition wires the real governance stack.
+
 ```
 execute() / stream()
     │
@@ -404,13 +406,15 @@ Unknown tool → L4/deny. L4 → always deny regardless of actor.
 - **No batch L3.** `RequestApproval.execute()` raises `ValueError` if `payload` is a list.
 - **No pre-approved automations in V1.** Every L3 action requires a fresh `ApprovalRequest`.
 
-**Deferred:** WebAuthn passkey verification. The `passkey_assertion_reference` column exists in the `approval` table and the passkey challenge is designed to be bound to `request_id + payload_hash`, but the actual WebAuthn challenge/response flow is not implemented. The current stub accepts a `None` reference.
+**Passkey step-up (implemented in V1, ADR-0008):** the gateway verifies a WebAuthn assertion whose challenge binds the approval id and payload hash before an approval is recorded.
 
 ### 12.5 AuditLog hash chain (implemented)
 
-Every row stores `previous_row_hash = SHA-256(id || event || actor || subject || previous_row_hash)` of the preceding row. The first row stores the SHA-256 of the empty string as a known sentinel. The `SELECT` for the previous hash and the `INSERT` for the new row execute inside the same `engine.begin()` transaction. No `UPDATE` or `DELETE` is granted on `audit_log`.
+Each row stores `previous_row_hash`, derived from the preceding row's canonical fields. The first row uses the SHA-256 hash of the empty string as a sentinel. Writers take a transaction-scoped advisory lock (`pg_advisory_xact_lock`) before reading the previous hash, so concurrent appends cannot fork the chain (`tests/integration/test_budget.py::test_concurrent_appends_do_not_fork_the_chain`). The database role has no `UPDATE` or `DELETE` grant on `audit_log`.
 
-Deferred: daily chain verification and export of the chain head to object storage.
+A hash chain also does not prevent an actor with sufficient database privileges from rewriting the entire chain. Production-grade tamper evidence requires tightly controlled write access plus independent verification and external anchoring of chain heads.
+
+Deferred: daily chain verification and export of the chain head to independent object storage.
 
 ### 12.6 EmergencyState (implemented)
 

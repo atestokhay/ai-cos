@@ -12,7 +12,14 @@
 
 You need Docker Engine with the Compose plugin. The daemon does not start automatically; start it with `sudo systemctl start docker.service`. If your user is not in the `docker` group, prefix `docker` commands with `sudo`.
 
-**1. Create `.env`**
+**1. Clone the repository**
+
+```bash
+git clone https://github.com/atestokhay/ai-cos.git
+cd ai-cos
+```
+
+**2. Create `.env`**
 
 ```bash
 cp .env.example .env && chmod 600 .env
@@ -23,7 +30,7 @@ done
 
 Then set `DEEPSEEK_API_KEY` (read only by the gateway). Without it everything runs except agent work: model calls fail with `provider_not_configured`. Assess the provider's data location, retention and training terms before sending it any project data (architecture §5.1).
 
-**2. Start the stack**
+**3. Start the stack**
 
 ```bash
 sudo docker compose --profile worker up -d --build --wait
@@ -32,7 +39,7 @@ curl http://127.0.0.1:8000/health/ready    # {"status":"ok"}
 
 This starts PostgreSQL, the migrations, the gateway (no published port), the API with the PWA on `127.0.0.1:8000`, and the worker. Stop with `sudo docker compose --profile worker down`. **`down -v` permanently deletes the database.**
 
-**3. Enrol your passkeys**
+**4. Enrol your passkeys**
 
 ```bash
 sudo docker compose exec api python -m apps.api.admin setup-code "Your Name"
@@ -116,6 +123,8 @@ stateDiagram-v2
 
 ## Known limits and external setup
 
+AI-COS is an engineering prototype and must not be treated as production-ready.
+
 - **Runner and GitHub are built but not live.** The signed Runner protocol, the sandbox and the GitHub delivery rules (L1 PR, L2 merge after independent review and green CI, L3 deploy of the exact approved commit) exist and are tested against mocks only; nothing in the running system calls them until the Runner has its own host and a GitHub App is registered. No code is executed in production; engineering work yields text.
 - **Model provider:** DeepSeek is the only adapter; it has not been exercised against the live API in this repository. Tool definitions may need the OpenAI-compatible `{"type": "function"}` wrapper (ADR-0007).
 - **Web Push is implemented but not verified with a real browser** (it needs an HTTPS origin). Quiet hours and the daily digest are not implemented.
@@ -124,6 +133,7 @@ stateDiagram-v2
 - Rate limits are per API process; run one API process. Budget reservations are not persisted (concurrent calls can overshoot a cap slightly).
 - Policy comes from a built-in baseline (`model_call`, `read_task_history` at L0, `approve_plan` at L3); Git-backed policy is not implemented.
 - Not built: Initiative and Evaluation engines, releases, artifact storage, schedules, per-agent pause, agent-version activation, command attachments, priority control.
+- There is no CI; test results come from local runs.
 
 ## Tests
 
