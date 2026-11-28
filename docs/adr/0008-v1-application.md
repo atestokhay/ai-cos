@@ -158,7 +158,7 @@ doubles exist only inside the test suite.
 - `write_file`, `read_file`, `run_tests` (`core/tool_registry/domain/code_tools.py`), all L0 (business-rules §9.2: sandbox-local work). **Not registered:** `BUILTIN_TOOLS` and the baseline policy are unchanged; neither the gateway nor the worker imports them (a test asserts this).
 - `run_tests` takes a **profile name**, never a command: the gateway maps it to a fixed image and argument list. Paths are plain relative paths (schema pattern: no absolute, `..`, `.` or empty segments). The result returned to the model is bounded and labelled as data.
 - **Workspace:** a `TaskWorkspacePort`; only an in-memory implementation exists, in the test suite. Durable storage belongs to the project workspace volume on the Runner host (§4.2) and is not built.
-- **Open for production:** sandbox results as `test` evidence need a write path (the gateway's app role cannot insert evidence today) — decide when the Runner host exists.
+- **Test evidence write path:** decided below ("Decision: sandbox and CI results as evidence"); not built until the Runner host exists.
 - **Verified end to end in tests:** an Agent Engine run writes two files and calls `run_tests` through the real `ToolDispatcher` (governance verdicts, requested-tools check, schemas) and the signed `RunnerClient` to the mock Runner, then reports; policy denial and unrequested tools are refused and recorded; bad paths, extra arguments and unknown profiles never reach the Runner.
 
 ### H. GitHub delivery (no App registered; fully mocked)
@@ -202,6 +202,22 @@ Nothing was blocked on an irreversible or ambiguous decision. Push was not done.
 - Stop the worker, then `sudo docker compose exec -T api pytest -q -p no:cacheprovider tests/integration` and `scripts/verify-phase1.sh` on PostgreSQL 18.
 
 **Decisions waiting for the founder** (none blocked a commit):
-- Merge `v1-application` and push (nothing was pushed).
 - Policy entries to wire Runner and GitHub once live: `write_file`/`read_file`/`run_tests` L0, `open_pull_request` L1, `merge_pull_request` L2, `deploy_production` L3 — a governance change, the founder's call (business-rules §9.4).
-- Where sandbox test results become `test` evidence (the gateway's app role cannot insert evidence today).
+- ~~Where sandbox test results become `test` evidence~~ — decided 2026-11-28, see below.
+- ~~Merge and push~~ — done 2026-11-28 after the founder's PG18 run passed.
+
+## Decision: sandbox and CI results as evidence (2026-11-28)
+
+The founder delegated this choice. Business-rules §7 (step 13) requires test and CI results to come from system records, not agent summaries; data-model §Evidence says Evidence is immutable and "written by the evidence collector, with its source recorded".
+
+**Decision:** the gateway is the evidence collector for results it observes itself — Runner runs (`run_tests`) and GitHub check runs (L2 merge). It writes them through a dedicated database role, `evidence_writer`, with `INSERT` on `evidence` only (no `SELECT`, `UPDATE` or `DELETE`, nothing else), on its own engine — the same separation the gateway already uses for the `governance` role.
+
+- **Fields come from the gateway, never from the model:** `kind = test` (or `ci_run`), `source = runner:<runner key id>` (or `github:<owner/name>`), `reference = run:<request id>` (or the check-suite URL at the head SHA), `exit_code` from the validated Runner response, `hash` = SHA-256 of the bounded stdout/stderr plus collected-file hashes. The tool result the model sees is a copy; the evidence row is written before it is returned.
+- **Written before the result reaches the agent**, so a run the model later misreports still has its true record.
+- **Runner output stays untrusted data:** the row records what the Runner returned (§4.2 assumes the Runner may be compromised); it proves "the Runner reported exit 0 for this request", which is what a reviewer weighs. Signing Runner responses is not added, since the Runner holds no private key by design (E).
+
+**Rejected:**
+- *Grant `INSERT` on `evidence` to the gateway's `app` role* — widens the role every request path uses; a bug anywhere in the gateway could write evidence.
+- *Return the result to the worker and let it write evidence* (it already has `INSERT`) — the result would pass through the agent run's process and code path before becoming a record; the worker would be recording what it was told, not what it observed.
+
+**Build when the Runner host exists:** migration creating `evidence_writer` (login role, password in the gateway's environment only), `SqlEvidenceWriter` adapter in the gateway, write in the `run_tests` path and the L2 CI check, and tests that the role cannot read or change evidence and that a model-supplied argument never reaches a field. Until then nothing writes `test` evidence and code tasks cannot meet §8 completion.
